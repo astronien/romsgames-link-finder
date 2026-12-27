@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROM Catalog & Link Finder (เวอร์ชันพกพา) — romsgames.net</title>
+<style>
+:root{--bg:#0b1220;--card:#111a2e;--line:#22304d;--txt:#e6edf7;--dim:#8ea0bd;
+--acc:#10e9b0;--acc2:#4686ff;--bad:#ff6b6b;--warn:#ffb86b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--txt);
+font-family:'Segoe UI',system-ui,-apple-system,'Noto Sans Thai',sans-serif;line-height:1.55}
+.wrap{max-width:1040px;margin:0 auto;padding:16px clamp(12px,3vw,24px) 48px}
+h1{font-size:clamp(1.25rem,4.5vw,1.8rem);margin:.2rem 0 .2rem}
+.sub{color:var(--dim);font-size:.92rem;margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+padding:clamp(12px,3vw,20px);margin-bottom:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.row.mt0{margin-top:0}
+textarea{width:100%;min-height:88px;background:#0d1526;color:var(--txt);
+border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:.95rem;resize:vertical}
+button{cursor:pointer;border:none;border-radius:10px;padding:11px 18px;font-size:.95rem;font-weight:600}
+.b-main{background:var(--acc);color:#04211a;flex-grow:1;min-width:180px}
+.b-main:disabled{opacity:.55;cursor:wait}
+.b-ghost{background:transparent;color:var(--dim);border:1px solid var(--line);text-decoration:none;display:inline-block}
+.inp{flex:1;min-width:150px;background:#0d1526;color:var(--txt);
+border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:.95rem}
+.status{color:var(--dim);font-size:.9rem;margin:6px 0 12px;white-space:pre-wrap}
+.status.err{color:var(--bad)}
+.note{color:var(--dim);font-size:.8rem;margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
+.mode{font-size:.82rem;border-radius:999px;padding:2px 12px;display:inline-block;margin-bottom:10px;border:1px solid var(--line)}
+.mode.full{color:var(--acc);border-color:var(--acc)}
+.mode.lite{color:var(--warn);border-color:var(--warn)}
+.tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.tab{background:#0d1526;border:1px solid var(--line);color:var(--dim);
+padding:9px 18px;border-radius:999px;font-weight:600;font-size:.95rem}
+.tab.on{background:var(--acc);color:#04211a;border-color:var(--acc)}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:8px}
+.chip{display:flex;gap:9px;align-items:center;text-align:left;background:#0d1526;
+border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-weight:500}
+.chip:hover{border-color:var(--acc2)}
+.chip img{width:34px;height:34px;object-fit:contain;flex:none;background:#1a2540;border-radius:8px}
+.chip .cn{font-size:.85rem;font-weight:700;line-height:1.25;color:var(--txt)}
+.chip .cc{font-size:.72rem;color:var(--dim)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px}
+.g{position:relative;background:#0d1526;border:1px solid var(--line);border-radius:12px;
+padding:9px;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.g:hover{border-color:var(--acc2)}
+.g:has(input:checked){border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.g img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#1a2540}
+.g .ph{width:100%;aspect-ratio:1;display:flex;align-items:center;justify-content:center;
+background:#1a2540;border-radius:8px;font-size:1.7rem;color:var(--dim)}
+.g .gt{font-size:.8rem;line-height:1.3;color:var(--txt);
+max-height:2.6em;overflow:hidden;word-break:break-word}
+.g input{position:absolute;top:7px;left:7px;width:19px;height:19px;
+accent-color:var(--acc);z-index:2;cursor:pointer}
+.g .q{position:absolute;top:6px;right:6px;background:var(--acc2);color:#fff;
+border:none;border-radius:8px;padding:3px 9px;font-size:.85rem;z-index:2}
+.g .q:hover{background:var(--acc);color:#04211a}
+.pager{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pager button{background:#1a2540;color:var(--txt);padding:6px 12px;font-size:.85rem;border:1px solid var(--line)}
+.pager button.on{background:var(--acc);color:#04211a}
+.pager .dots{color:var(--dim)}
+.selbar{position:sticky;bottom:10px;z-index:30;display:flex;gap:10px;align-items:center;
+flex-wrap:wrap;background:#0f1a30;border:1px solid var(--acc2);border-radius:14px;
+padding:10px 14px;box-shadow:0 6px 24px rgba(0,0,0,.55);margin:6px 0 16px}
+.game{display:flex;gap:12px;padding:12px;border:1px solid var(--line);
+border-radius:12px;background:#0d1526;margin-bottom:10px;flex-wrap:wrap}
+.game .thumbbox{width:72px;height:72px;flex:none}
+.game .thumbbox img{width:100%;height:100%;object-fit:cover;border-radius:8px;background:#1a2540}
+.game .thumbbox .ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;
+background:#1a2540;border-radius:8px;font-size:1.5rem;color:var(--dim)}
+.game .info{flex:1;min-width:200px}
+.game .t{font-weight:700}
+.badge{display:inline-block;background:#182540;color:var(--dim);
+border:1px solid var(--line);border-radius:999px;padding:1px 10px;font-size:.75rem;margin:0 6px 6px 0}
+.link{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;color:var(--acc);
+word-break:break-all;background:#0a1120;border:1px solid var(--line);
+border-radius:8px;padding:7px 9px;margin:7px 0;user-select:all}
+.cmd{font-family:ui-monospace,Consolas,monospace;font-size:.78rem;color:var(--warn);
+word-break:break-all;background:#0a1120;border:1px dashed var(--warn);
+border-radius:8px;padding:8px 10px;margin:7px 0;user-select:all}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.b-dl{background:var(--acc2);color:#fff;text-decoration:none;padding:9px 16px;
+border-radius:10px;font-weight:600;display:inline-block}
+.b-sm{background:#1a2540;color:var(--txt);padding:9px 14px;font-size:.85rem;border:1px solid var(--line)}
+.games{display:grid;gap:8px}
+details{color:var(--dim);font-size:.88rem;margin-top:14px}
+details summary{cursor:pointer;color:var(--txt)}
+details code{background:#0a1120;padding:2px 6px;border-radius:6px;color:var(--acc);word-break:break-all}
+li{margin:6px 0}
+b.acc{color:var(--acc)}
+code{word-break:break-all}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎮 ROM Catalog &amp; Link Finder <span style="font-size:.7em;color:var(--dim)">(เวอร์ชันพกพา)</span></h1>
+  <p class="sub">เลือกเกมจากคลังของ romsgames.net หรือวาง URL เพื่อดึงลิงค์ดาวน์โหลด<br>
+  <span id="mode" class="mode">กำลังตรวจสภาพแวดล้อม...</span></p>
+
+  <div class="tabs">
+    <button class="tab on" data-t="catalog">📚 คลังเกม (Catalog)</button>
+    <button class="tab" data-t="url">🔗 วาง URL</button>
+  </div>
+
+  <div id="status" class="status"></div>
+  <div id="results"></div>
+
+  <!-- ================= แท็บคลังเกม ================= -->
+  <div id="tab-catalog">
+    <div class="card">
+      <div class="row mt0">
+        <input id="q" class="inp" placeholder="🔍 ค้นหาชื่อเกมทั้งเว็บ เช่น zelda, pokemon... (กด Enter)">
+        <button id="qgo" class="b-ghost">ค้นหา</button>
+      </div>
+    </div>
+
+    <div id="viewConsoles" class="card">
+      <div class="row mt0">
+        <b>เลือกหมวดเครื่องเกม</b>
+        <input id="cfilter" class="inp" placeholder="กรองชื่อเครื่อง เช่น nintendo, sega...">
+      </div>
+      <div id="chips" class="chips" style="margin-top:10px"></div>
+    </div>
+
+    <div id="viewGames" class="card" hidden>
+      <div class="row mt0">
+        <button id="back" class="b-ghost">← กลับหน้าหมวด</button>
+        <b id="cTitle" style="font-size:1.05rem"></b>
+      </div>
+      <div id="modeHint" style="color:var(--dim);font-size:.82rem;margin-top:6px"></div>
+      <div id="grid" class="grid" style="margin-top:10px"></div>
+      <div class="row">
+        <button id="selAll" class="b-sm">✅ เลือกทั้งหมดในหน้านี้</button>
+        <button id="selNone" class="b-sm">⬜ ล้างการเลือก</button>
+        <div id="pager" class="pager" style="margin-left:auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= แท็บวาง URL ================= -->
+  <div id="tab-url" hidden>
+    <div class="card">
+      <textarea id="urls" placeholder="https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/
+https://www.romsgames.net/roms/gameboy-advance/"></textarea>
+      <div class="row">
+        <button id="go" class="b-main">🚀 ดึงข้อมูล &amp; ลิงค์ดาวน์โหลด</button>
+        <button id="clear" class="b-ghost">ล้างผล</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="selbar" class="selbar" hidden>
+    <span>เลือกอยู่ <b id="nsel">0</b> เกม</span>
+    <button id="dlSel" class="b-main">⬇ ดึงลิงค์ + โหลดเลย</button>
+    <button id="linkSel" class="b-ghost">ดึงลิงค์อย่างเดียว</button>
+    <button id="selClear2" class="b-ghost">ยกเลิกการเลือก</button>
+  </div>
+
+  <div class="card">
+    <details open>
+      <summary>ℹ️ โหมดทำงานของเวอร์ชันพกพานี้</summary>
+      <ul>
+        <li><b class="acc">โหมดเต็ม</b> — ถ้าตรวจพบตัวกลางท้องถิ่น (รัน <code>python roms_app.py</code> ไว้ที่เครื่อง)
+        จะเลือกเกมจากคลัง ดึงลิงค์จริง และดาวน์โหลดผ่านปุ่มได้ครบทุกอย่าง</li>
+        <li><b class="acc">โหมดพกพา</b> — ถ้าไม่มีตัวกลาง จะเรียกดูคลัง/ค้นหาได้ผ่าน CORS proxy สาธารณะ
+        (คลิกการ์ดเกมเพื่อเปิดหน้าเดิม แล้ววาง URL ในแท็บ "วาง URL")
+        เว็บต้นทางบังคับ header Referer เฉพาะ จึงคลิกลิงค์ไฟล์ตรง ๆ ไม่ได้</li>
+        <li>เวอร์ชันเต็มที่เสถียรที่สุดคือไฟล์ <code>roms_app.py</code> — รันครั้งเดียว
+        เปิด <code>http://127.0.0.1:8765</code> ใช้ได้ทั้งคลัง ค้นหา ลิงค์ และดาวน์โหลด</li>
+      </ul>
+    </details>
+    <div class="note">⚖️ ไฟล์ ROM ส่วนใหญ่มีลิขสิทธิ์ — โปรดใช้เฉพาะที่กฎหมายอนุญาต
+    (สำรองแผ่นของตนเอง / โฮมเบรว์ / สาธารณสมบัติ)</div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const statusBox=$('status'),results=$('results'),modeBox=$('mode'),BASE='https://www.romsgames.net';
+let BRIDGE=null,busy=false;
+const PROXIES=[
+ u=>['https://api.allorigins.win/raw?url=',encodeURIComponent(u)],
+ u=>['https://api.codetabs.com/v1/proxy?quest=',u],
+ u=>['https://corsproxy.io/?url=',encodeURIComponent(u)],
+ u=>['https://api.cors.lol/?url=',encodeURIComponent(u)],
+];
+const RE_MEDIA_ID=/data-media-id="(\d+)"/,RE_TITLE=/property="rv-program-name" content="([^"]+)"/,
+RE_OGT=/property="og:title" content="([^"]+)"/,RE_OGI=/property="og:image" content="([^"]+)"/,
+RE_CARD=/href="\/([a-z0-9-]+-rom-[a-z0-9-]+)\/"[\s\S]*?class="ml-2[^"]*">\s*([\s\S]*?)<\/div>/g,
+RE_PG=/href="\/roms\/[a-z0-9-]+\/\?page=(\d+)/g,
+RE_GB=/href="\/([a-z0-9-]+-rom-[a-z0-9-]+)\/"((?:(?!<a )[\s\S])*?)<\/a>/g,
+RE_GIMG=/src="(https:\/\/cache\.downloadroms\.io\/[^"]+\.(?:jpe?g|png|webp|gif))"/,
+RE_GALT=/alt="([^"]*)"/,
+RE_CON=/href="\/roms\/([a-z0-9-]+)\/"[^>]*>(?:(?:(?!<a )[\s\S])*?<img src="([^"]+)"[^>]*alt="([^"]*)")?(?:(?!<a )[\s\S])*?<div[^>]*>\s*([^<]+?)\s*<\/div>\s*<div[^>]*>([\d,]+) Games<\/div>/g;
+const esc=s=>(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function setStatus(t,err){statusBox.textContent=t;statusBox.className='status'+(err?' err':'');}
+function unesc(s){const t=document.createElement('textarea');t.innerHTML=s;return t.value.trim();}
+function fmtSize(n){if(!n)return'';const u=['B','KB','MB','GB'];let i=0;
+while(n>=1024&&i<3){n/=1024;i++}return n.toFixed(n<10&&i>0?1:0)+' '+u[i];}
+async function pingBridge(){
+ for(const port of [8765,8766,8767]){
+  try{const r=await fetch(`http://127.0.0.1:${port}/api/ping`,{signal:AbortSignal.timeout(1200)});
+   if(r.ok){const j=await r.json();if(j.ok)return `http://127.0.0.1:${port}`;}}catch(e){}
+ }
+ return null;
+}
+function looksRoms(t){return t.includes('romsgames')&&
+ (t.includes('data-media-id')||t.includes('-rom-')||t.includes('href="/roms/'));}
+async function fetchViaProxy(url){
+ for(const mk of PROXIES){
+  const[p,enc]=mk(url);
+  try{
+   const r=await fetch(p+enc,{signal:AbortSignal.timeout(25000)});
+   if(!r.ok)throw 0;
+   const t=await r.text();
+   if(looksRoms(t))return t;
+  }catch(e){}
+ }
+ throw new Error('อ่านหน้าเว็บผ่าน CORS proxy ไม่สำเร็จ (ลองรัน roms_app.py เพื่อใช้โหมดเต็ม)');
+}
+function parseGame(url,t){
+ const mid=RE_MEDIA_ID.exec(t);if(!mid)return null;
+ const og=RE_OGT.exec(t);let title='',console='';
+ if(RE_TITLE.test(t))title=unesc(RE_TITLE.exec(t)[1]);
+ else if(og)title=unesc(og[1].split(' | Download ROMs')[0]);
+ if(og&&og[1].includes(' - '))console=unesc(og[1].split(' | Download ROMs')[0].split(' - ').pop());
+ const ogi=RE_OGI.exec(t);
+ return{mode:'game',url,mediaId:+mid[1],title,console,thumb:ogi?unesc(ogi[1]):''};
+}
+function parseCards(t){
+ const games=[],seen=new Set();let m;RE_GB.lastIndex=0;
+ while((m=RE_GB.exec(t))){
+  const slug=m[1],block=m[2];
+  const tm=block.match(/class="ml-2[^"]*">\s*([\s\S]*?)<\/div>/);
+  if(!tm)continue;
+  if(seen.has(slug))continue;seen.add(slug);
+  const title=unesc(tm[1].replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ').trim();
+  const img=block.match(RE_GIMG),alt=block.match(RE_GALT);
+  games.push({slug,url:BASE+'/'+slug+'/',title:title||(alt?unesc(alt[1]):slug.replace(/-/g,' ')),
+   thumb:img?unesc(img[1]):''});
+ }
+ return games;
+}
+function parseListingProxy(url,t){
+ const nums=new Set();RE_PG.lastIndex=0;let m;
+ while((m=RE_PG.exec(t)))nums.add(+m[1]);
+ const pages=[...nums].sort((a,b)=>a-b);
+ const pm=url.match(/[?&]page=(\d+)/),cur=pm?+pm[1]:1;
+ return{mode:'listing',url,games:parseCards(t),page:cur,pages,
+  prev:pages.includes(cur-1)?cur-1:null,next:pages.includes(cur+1)?cur+1:null};
+}
+function parseConsoles(t){
+ const out=[],seen=new Set();let m;RE_CON.lastIndex=0;
+ while((m=RE_CON.exec(t))){
+  const slug=m[1];if(seen.has(slug))continue;seen.add(slug);
+  out.push({slug,url:BASE+'/roms/'+slug+'/',name:unesc(m[3]||m[4]||'').trim(),
+   count:+m[5].replace(/,/g,''),icon:m[2]?unesc(m[2]):''});
+ }
+ return out;
+}
+function el(html){const d=document.createElement('div');d.innerHTML=html;return d.firstElementChild;}
+function gameCardBase(g,inner){
+ return el(`<div class="game"><div class="thumbbox">${g.thumb?`<img src="${g.thumb}" alt="" onerror="this.style.visibility='hidden'">`:'<div class="ph">🎮</div>'}</div>
+ <div class="info"><div class="t">${esc(g.title||'')}</div>
+ <div>${g.console?`<span class="badge">${esc(g.console)}</span>`:''}
+ ${g.mediaId?`<span class="badge">mediaId ${g.mediaId}</span>`:''}</div>
+ ${inner||''}
+ <div class="btns"><a class="b-ghost b-sm" href="${g.url}" target="_blank" rel="noopener">เปิดหน้าเดิม ↗</a></div></div></div>`);
+}
+async function tryBridgeLink(url,mediaId){
+ const r=await fetch(`${BRIDGE}/api/link?url=${encodeURIComponent(url)}${mediaId?'&mediaId='+mediaId:''}`);
+ if(!r.ok)throw new Error('bridge HTTP '+r.status);
+ return r.json();
+}
+function linkInner(link){
+ return `<div class="link">${link.url}</div>
+ <div class="btns"><a class="b-dl" href="${BRIDGE}/api/file?u=${encodeURIComponent(link.url)}&name=${encodeURIComponent(link.name||'rom.zip')}">⬇ ดาวน์โหลด</a>
+ <button class="b-sm" data-copy="${link.url}">📋 คัดลอกลิงค์</button></div>
+ <div class="badge">ไฟล์ ${esc(link.name||'')}</div>${link.size?`<span class="badge">${fmtSize(link.size)}</span>`:''}
+ ${link.source?`<span class="badge">ที่มา ${esc(link.source)}</span>`:''}`;
+}
+function liteInner(g){
+ return `<div class="cmd">curl -s -X POST "${g.url}?download" -H "accept: application/json" --data "mediaId=${g.mediaId}" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d['downloadUrl'],d['downloadName'])"</div>
+ <div style="color:var(--dim);font-size:.82rem">แล้วดาวน์โหลดลิงค์ที่ได้ด้วย: <span class="cmd">curl -L -H "Referer: https://www.romsgames.net/" -o ชื่อไฟล์.zip "ลิงค์"</span></div>`;
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(!b)return;
+ navigator.clipboard.writeText(b.dataset.copy).then(()=>{b.textContent='✅ คัดลอกแล้ว';
+ setTimeout(()=>b.textContent='📋 คัดลอกลิงค์',1500);});});
+
+/* ---------- แท็บ ---------- */
+function tab(name){
+ $('tab-catalog').hidden=name!=='catalog';$('tab-url').hidden=name!=='url';
+ document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===name));
+}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+
+/* ---------- คลังเกม (ทำงานได้ทั้งสองโหมด) ---------- */
+let CONSOLES=null,curMode='consoles',curSlug='',curPage=1,curTitle='';
+const sel=new Map();
+async function catalogFetch(path){
+ if(BRIDGE){const r=await fetch(BRIDGE+path);if(!r.ok)throw new Error('bridge HTTP '+r.status);return r.json();}
+ const kind=path.startsWith('/api/search')?'search':'games';
+ if(kind==='search'){
+  const q=new URL(path, BASE).searchParams.get('q')||'';
+  return{mode:'listing',games:parseCards(await fetchViaProxy(BASE+'/search/?q='+encodeURIComponent(q))),
+   page:1,pages:[],prev:null,next:null};
+ }
+ const slug=path.match(/[?&]console=([^&]+)/)[1];
+ const page=+(path.match(/[?&]page=(\d+)/)||[0,1])[1];
+ return parseListingProxy(`${BASE}/roms/${slug}/?page=${page}&sort=popularity`,
+  await fetchViaProxy(`${BASE}/roms/${slug}/?page=${page}&sort=popularity`));
+}
+async function loadCatalogData(){
+ if(CONSOLES)return CONSOLES;
+ if(BRIDGE){const r=await fetch(BRIDGE+'/api/catalog');CONSOLES=(await r.json()).consoles;}
+ else CONSOLES=parseConsoles(await fetchViaProxy(BASE+'/roms/'));
+ return CONSOLES;
+}
+async function initCatalog(){
+ $('chips').innerHTML='<div style="color:var(--dim)">กำลังโหลดหมวดเครื่องเกม...</div>';
+ try{CONSOLES=await loadCatalogData();renderChips();}
+ catch(e){$('chips').innerHTML='';setStatus('โหลดหมวดไม่สำเร็จ: '+e.message,true);}
+}
+function renderChips(){
+ const f=$('cfilter').value.trim().toLowerCase(),box=$('chips');
+ box.innerHTML='';
+ const list=CONSOLES.filter(c=>!f||c.name.toLowerCase().includes(f)||c.slug.includes(f));
+ if(!list.length){box.innerHTML='<div style="color:var(--dim)">ไม่พบเครื่องที่ตรงกับที่กรอก</div>';return;}
+ for(const c of list){
+  const b=el(`<button class="chip"><img src="${c.icon}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+   <div><div class="cn">${esc(c.name)}</div><div class="cc">${c.count.toLocaleString()} เกม</div></div></button>`);
+  b.onclick=()=>openConsole(c.slug,c.name);
+  box.appendChild(b);
+ }
+}
+$('cfilter').oninput=()=>{if(CONSOLES)renderChips();};
+function showConsoles(){
+ curMode='consoles';$('viewGames').hidden=true;$('viewConsoles').hidden=false;
+ $('selbar').hidden=sel.size===0;
+}
+function openConsole(slug,name){
+ curMode='console';curSlug=slug;curPage=1;curTitle=name;
+ $('viewConsoles').hidden=true;$('viewGames').hidden=false;
+ loadGames();
+}
+async function loadGames(){
+ const grid=$('grid');grid.innerHTML='';
+ $('pager').innerHTML='';busy=true;
+ $('modeHint').textContent=BRIDGE?'ติ๊กเลือกหลายเกมแล้วกดแถบล่าง หรือกด ⬇ เพื่อโหลดเกมนั้นทันที'
+  :'โหมดพกพา: คลิกการ์ดเพื่อเปิดหน้าเดิม แล้ววาง URL ในแท็บ "วาง URL" (หรือรัน roms_app.py เพื่อโหลดจากหน้านี้ได้เลย)';
+ try{
+  let d;
+  if(curMode==='search'){
+   setStatus(`กำลังค้นหา "${curTitle}" ...`);
+   d=await catalogFetch('/api/search?q='+encodeURIComponent(curTitle));
+   $('cTitle').textContent=`ผลค้นหา: "${curTitle}" (${d.games.length} เกม)`;
+  }else{
+   setStatus('กำลังโหลดรายชื่อเกม...');
+   d=await catalogFetch(`/api/games?console=${encodeURIComponent(curSlug)}&page=${curPage}`);
+   $('cTitle').textContent=`${curTitle} — หน้า ${d.page}`;
+  }
+  renderGrid(d.games||[]);
+  renderPager(d);
+  setStatus((d.games&&d.games.length)?'':'ไม่พบเกม — ลองหน้าอื่นหรือคำค้นอื่น');
+ }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
+ busy=false;
+}
+function renderGrid(games){
+ const g=$('grid');
+ for(const gm of games){
+  const e2=el(`<label class="g">
+   ${BRIDGE?`<input type="checkbox" class="pick" data-u="${gm.url}" data-t="${esc(gm.title)}" data-img="${gm.thumb||''}">`:''}
+   ${gm.thumb?`<img src="${gm.thumb}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:'<div class="ph">🎮</div>'}
+   ${BRIDGE?'<button class="q" title="ดึงลิงค์และเริ่มดาวน์โหลดเกมนี้ทันที">⬇</button>'
+    :'<a class="q" style="text-decoration:none" href="'+gm.url+'" target="_blank" rel="noopener" title="เปิดหน้าเดิม">↗</a>'}
+   <div class="gt">${esc(gm.title)}</div></label>`);
+  if(BRIDGE){
+   const cb=e2.querySelector('.pick');
+   if(sel.has(cb.dataset.u))cb.checked=true;
+   cb.onchange=updSel;
+   e2.querySelector('.q').onclick=ev=>{ev.preventDefault();ev.stopPropagation();quickDl(gm.url,gm.title);};
+  }
+  g.appendChild(e2);
+ }
+}
+function renderPager(d){
+ const p=$('pager');p.innerHTML='';
+ if(curMode!=='console')return;
+ const pages=d.pages&&d.pages.length?d.pages:[d.page||1];
+ const last=Math.max(...pages);
+ const btn=(txt,n,on)=>{const b=document.createElement('button');b.textContent=txt;
+  if(on)b.classList.add('on');
+  b.onclick=()=>{curPage=n;loadGames();};p.appendChild(b);};
+ if(d.prev)btn('← ก่อนหน้า',d.prev,false);
+ const nums=[...new Set([1,d.prev,d.page,d.next,last])].filter(n=>n>=1&&n<=last).sort((a,b)=>a-b);
+ let prev=0;
+ for(const n of nums){
+  if(n-prev>1){const s=document.createElement('span');s.className='dots';s.textContent='…';p.appendChild(s);}
+  btn(n,n,n===d.page);prev=n;
+ }
+ if(d.next)btn('ถัดไป →',d.next,false);
+}
+$('back').onclick=showConsoles;
+$('selAll').onclick=()=>{document.querySelectorAll('#grid .pick').forEach(cb=>cb.checked=true);updSel();};
+$('selNone').onclick=()=>{document.querySelectorAll('#grid .pick').forEach(cb=>cb.checked=false);clearSel();};
+$('selClear2').onclick=()=>{document.querySelectorAll('#grid .pick').forEach(cb=>cb.checked=false);clearSel();};
+function clearSel(){sel.clear();updSel();}
+function updSel(){
+ document.querySelectorAll('#grid .pick').forEach(cb=>{
+  if(cb.checked)sel.set(cb.dataset.u,{t:cb.dataset.t,img:cb.dataset.img});
+  else sel.delete(cb.dataset.u);});
+ $('nsel').textContent=sel.size;
+ $('selbar').hidden=sel.size===0;
+}
+function doSearch(){
+ const q=$('q').value.trim();if(!q)return;
+ curMode='search';curTitle=q;curPage=1;
+ $('viewConsoles').hidden=true;$('viewGames').hidden=false;
+ loadGames();
+}
+$('qgo').onclick=doSearch;
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')doSearch();});
+function dlBridge(url,name){const a=document.createElement('a');
+ a.href=`${BRIDGE}/api/file?u=${encodeURIComponent(url)}&name=${encodeURIComponent(name||'rom.zip')}`;
+ a.download='';document.body.appendChild(a);a.click();a.remove();}
+async function quickDl(url,title){
+ if(busy)return;busy=true;setStatus('กำลังขอลิงค์: '+title+' ...');
+ try{
+  const full=await tryBridgeLink(url);
+  results.appendChild(gameCardBase(full,linkInner(full.link)));
+  dlBridge(full.link.url,full.link.name);
+  setStatus('เริ่มดาวน์โหลดแล้ว: '+full.link.name);
+ }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
+ busy=false;
+}
+async function batch(mode){
+ if(busy)return;
+ const items=[...sel.entries()];
+ if(!items.length)return;
+ if(items.length>30){setStatus('เลือกได้ครั้งละไม่เกิน 30 เกม (ตอนนี้เลือก '+items.length+')',true);return;}
+ busy=true;let ok=0,fail=0,i=0;
+ for(const [u,item] of items){
+  try{
+   setStatus(`กำลังดึงลิงค์ (${++i}/${items.length}): ${item.t}`);
+   const full=await tryBridgeLink(u);
+   results.appendChild(gameCardBase(full,linkInner(full.link)));
+   if(mode==='dl')dlBridge(full.link.url,full.link.name);
+   ok++;
+  }catch(e){fail++;setStatus('ข้ามรายการ (พลาด): '+e.message,true);}
+ }
+ busy=false;
+ if(ok)results.scrollIntoView({behavior:'smooth',block:'start'});
+ setStatus(`เสร็จ: ได้ลิงค์ ${ok} เกม`+(fail?` ล้มเหลว ${fail}`:'')+
+  (mode==='dl'?' — ถ้าเบราว์เซอร์ถามเรื่องโหลดหลายไฟล์ ให้กด "อนุญาต"':' ✅'));
+}
+$('dlSel').onclick=()=>batch('dl');
+$('linkSel').onclick=()=>batch('link');
+
+/* ---------- แท็บวาง URL (โฟลว์เดิม) ---------- */
+$('clear').onclick=()=>{results.innerHTML='';setStatus('');};
+$('go').onclick=async()=>{
+ if(busy)return;
+ const urls=$('urls').value.split(/\s+/).map(s=>s.trim()).filter(s=>/^https?:\/\/|romsgames\.net/.test(s))
+   .map(s=>s.startsWith('http')?s:'https://'+s).filter(s=>s.includes('romsgames.net'));
+ if(!urls.length){setStatus('กรุณาวาง URL ของ romsgames.net ก่อน',true);return;}
+ busy=true;$('go').disabled=true;
+ for(const u of urls){
+  try{
+   setStatus(`กำลังอ่าน ${u} ...`);
+   let data;
+   if(BRIDGE){
+    const r=await fetch(`${BRIDGE}/api/lookup?url=${encodeURIComponent(u)}`);
+    if(!r.ok)throw new Error('bridge HTTP '+r.status);
+    data=await r.json();
+   }else{
+    const t=await fetchViaProxy(u);
+    RE_CARD.lastIndex=0;RE_PG.lastIndex=0;
+    data=parseGame(u,t)||parseListingProxy(u,t);
+   }
+   if(data.mode==='game'){
+    setStatus(`อ่านสำเร็จ: "${data.title}" — กำลังขอลิงค์...`);
+    if(BRIDGE){
+     try{const full=await tryBridgeLink(data.url,data.mediaId);
+      results.appendChild(gameCardBase(full,linkInner(full.link)));
+     }catch(e){setStatus('ขอลิงค์ผ่านตัวกลางไม่สำเร็จ: '+e.message,true);}
+    }else{
+     results.appendChild(gameCardBase(data,liteInner(data)));
+    }
+   }else{
+    const box=el(`<div class="card"><b>📁 หน้ารวม: พบ ${data.games.length} เกม</b>
+     <div style="color:var(--dim);font-size:.85rem;margin:4px 0 10px">${BRIDGE?
+     'เลือกเกมแล้วกดปุ่มเพื่อดึงลิงค์ (สูงสุด 12 เกม)':'คลิกชื่อเกมเพื่อเปิดหน้าเดิม แล้ววาง URL หน้านั้นในช่องด้านบนเพื่อดึงลิงค์'}</div></div>`);
+    const list=el('<div class="games"></div>');
+    data.games.slice(0,60).forEach(g=>{
+     const row=el(`<label style="display:flex;gap:8px;align-items:center;font-size:.9rem">
+      ${BRIDGE?'<input type="checkbox" style="accent-color:var(--acc)">':''}
+      <a href="${g.url}" target="_blank" rel="noopener" style="color:var(--txt);text-decoration:none">${esc(g.title)}</a></label>`);
+     list.appendChild(row);});
+    box.appendChild(list);
+    if(BRIDGE){
+     const btn=el('<button class="b-main" style="margin-top:10px">ดึงลิงค์เกมที่เลือก</button>');
+     btn.onclick=async()=>{
+      const picked=[...list.querySelectorAll('input:checked')].slice(0,12).map(i=>i.closest('label').querySelector('a').href);
+      if(!picked.length){setStatus('ยังไม่ได้เลือกเกม',true);return;}
+      let n=0;for(const gu of picked){try{setStatus(`กำลังดึงลิงค์ (${++n}/${picked.length})...`);
+       const full=await tryBridgeLink(gu);results.appendChild(gameCardBase(full,linkInner(full.link)));
+      }catch(e){setStatus('พลาด: '+e.message,true);}}
+      setStatus(`เสร็จ ${n} รายการ ✅`);
+     };
+     box.appendChild(btn);
+    }
+    if(data.pages.length){
+     const pg=el('<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"></div>');
+     const consoleSlug=(u.match(/\/roms\/([a-z0-9-]+)/)||[])[1];
+     data.pages.slice(0,20).forEach(n=>{
+      const b=el(`<button class="b-sm">หน้า ${n}</button>`);
+      b.onclick=()=>{$('urls').value=`https://www.romsgames.net/roms/${consoleSlug}/?page=${n}&sort=popularity`;$('go').click();};
+      pg.appendChild(b);});
+     box.appendChild(pg);
+    }
+    results.appendChild(box);
+   }
+  }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
+ }
+ busy=false;$('go').disabled=false;
+ if(!statusBox.className.includes('err'))setStatus('เสร็จสิ้น ✅');
+};
+
+/* ---------- เริ่มต้น ---------- */
+tab('catalog');
+(async()=>{
+ BRIDGE=await pingBridge();
+ if(BRIDGE){modeBox.textContent='🟢 โหมดเต็ม — ตรวจพบตัวกลางที่ '+BRIDGE;modeBox.className='mode full';}
+ else{modeBox.textContent='🟡 โหมดพกพา — ไม่มีตัวกลาง (แนะนำรัน python roms_app.py เพื่อฟีเจอร์ครบ)';
+ modeBox.className='mode lite';}
+ initCatalog();
+})();
+</script>
+</body>
+</html>

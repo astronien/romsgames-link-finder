@@ -1,27 +1,40 @@
-# DEPLOY-WORKERS.md — วิธี deploy ROM Catalog API บน Cloudflare Workers (ฟรี)
+# DEPLOY-WORKERS.md — วิธี deploy ROM Catalog บน Cloudflare Workers (ฟรี)
 
 เวอร์ชันนี้คือ port ของ `api/*.py` (Vercel) มาเป็น **Cloudflare Workers (JavaScript ES modules)**
 เหตุผลหลัก: serverless ของ Vercel **ตัดการสตรีมไฟล์ใหญ่กลางทาง** ตาม `maxDuration`
 แต่ Workers สตรีมต่อเนื่องได้ เพราะเราส่ง `upstream.body` (ReadableStream) ต่อออกไปเฉย ๆ
 ไม่ buffer ทั้งไฟล์ และแทบไม่กิน CPU เลย
 
-## ไฟล์ในโฟลเดอร์ `workers/`
+**อัปเดต:** ตอนนี้ Worker เสิร์ฟ **ทั้งหน้าเว็บ frontend + API จาก URL เดียว**
+เปิด `https://romsgames-api.<account>.workers.dev` แล้วเจอหน้าคลังเกมทันที (ไม่ต้องหาที่โฮสต์ frontend แยก)
+
+## ไฟล์ที่เกี่ยวกับ Workers ใน repo
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `wrangler.toml` | config ของ Worker (ชื่อ + entrypoint) — ไม่ต้องสร้าง KV/R2 ใด ๆ |
-| `package.json` | script สำหรับ wrangler (dev / deploy) |
-| `src/core.js` | logic กลาง: fetch + regex parse + resolve ลิงก์ (port จาก `api/core.py`) |
-| `src/index.js` | router ทุก endpoint (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
+| `wrangler.toml` (ที่ root) | config สำหรับ **deploy แบบ C (เชื่อม Git)** — Cloudflare มองหา config ที่ root ก่อน ถ้าไม่มีจะเดาเองเป็น static site อย่างเดียว → API 404 |
+| `site/index.html`, `site/docs.html` | หน้าเว็บที่ Worker เสิร์ฟ (สำเนาของไฟล์ชื่อเดียวกันที่ root) |
+| `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` |
+| `workers/package.json` | script สำหรับ wrangler (dev / deploy) |
+| `workers/src/core.js` | logic กลาง: fetch + regex parse + resolve ลิงก์ (port จาก `api/core.py`) |
+| `workers/src/index.js` | router ทุก endpoint (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
-จุดสำคัญ: **paths เหมือนเวอร์ชัน Vercel 100%** (`/api/...`) — frontend/app เดิมเปลี่ยนแค่ base URL
+ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
+
+| path | ตอบอะไร |
+|---|---|
+| `/` | หน้าคลังเกม (site/index.html) |
+| `/docs` | เอกสาร API (site/docs.html) |
+| `/api/*` | Worker จัดการ — สตรีมไฟล์ใหญ่ได้ต่อเนื่อง ไม่มี maxDuration |
+
+paths เหมือนเวอร์ชัน Vercel 100% — เปลี่ยนแค่ base URL ก็ย้ายมาได้ทันที
 
 ## Endpoint (เหมือน Vercel ทุกตัว)
 
 | Endpoint | หน้าที่ |
 |---|---|
 | `GET /api/ping` | ตรวจสถานะ |
-| `GET /api/info` · `/` · `/docs` | รายการ endpoint ทั้งหมด |
+| `GET /api/info` · `/api` | รายการ endpoint ทั้งหมด (JSON) |
 | `GET /api/consoles` · `/api/catalog` | หมวดเครื่องเกมทั้งหมด |
 | `GET /api/games?console={slug}&page={n}&q={คำ}` | รายการเกมแบ่งหน้า (กรองด้วย q ได้) |
 | `GET /api/search?q={คำ}` | ค้นหาทั้งเว็บ |
@@ -32,38 +45,75 @@
 | `GET /api/file?u={ลิงก์}` | alias ของ download |
 
 ทุก endpoint เปิด CORS `*` และ cache ผล 15 นาทีเหมือนต้นฉบับ
+router ยัง normalize path ให้ด้วย: `//api/ping` (จาก base URL ลงท้าย `/`) และ `/api/ping/` ตอบเหมือน `/api/ping`
 
 ## วิธี deploy — เลือก 1 ใน 3 แบบ
 
 ### แบบ A: Wrangler CLI (แนะนำ)
 
 ```bash
-cd workers
+git clone https://github.com/astronien/romsgames-link-finder
+cd romsgames-link-finder/workers
 npm install
 npx wrangler login        # เปิดเบราว์เซอร์ให้ล็อกอิน Cloudflare
 npx wrangler deploy
 ```
 
-เสร็จแล้วได้ URL ทันที: `https://romsgames-api.<account>.workers.dev`
+ได้ URL ทันที: `https://romsgames-api.<account>.workers.dev` — หน้าเว็บ + API ใช้ได้เลย
 
-### แบบ B: แปะโค้ดใน Dashboard (ไม่ต้องติดตั้งอะไร)
+### แบบ B: แปะโค้ดใน Dashboard (ได้ API อย่างเดียว ไม่มีหน้าเว็บ)
 
 1. เข้า dash.cloudflare.com → **Workers & Pages** → **Create application** → **Create Worker**
 2. ตั้งชื่อ (เช่น `romsgames-api`) → **Deploy** (deploy hello world ชั่วคราวได้เลย)
 3. กด **Edit code** → ลบโค้ดเดิมทิ้ง
 4. ในหน้า editor กดปุ่ม `+` (ด้านซ้ายบนของโค้ด) เพื่อ **เพิ่มไฟล์ module** ชื่อ `core.js`
-   แล้ววางเนื้อหาของ `src/core.js` ลงไป
-5. กลับไปที่ไฟล์ `index.js` (ไฟล์หลัก) วางเนื้อหาของ `src/index.js`
+   แล้ววางเนื้อหาของ `workers/src/core.js` ลงไป
+5. กลับไปที่ไฟล์ `index.js` (ไฟล์หลัก) วางเนื้อหาของ `workers/src/index.js`
 6. กด **Save and deploy** — ได้ URL `*.workers.dev` ทันที
+
+> แบบนี้ไม่มี static assets จึงเปิด `/` จะเจอ JSON สรุป endpoint (ตัวเดียวกับ `/api/info`) แทนหน้าเว็บ
+> เหมาะกับกรณี frontend โฮสต์ไว้ที่อื่นแล้วเรียก API ข้ามโดเมน (เปิด CORS ไว้ให้แล้ว)
 
 ### แบบ C: เชื่อม Git repo (deploy อัตโนมัติเวลา push)
 
-1. **Workers & Pages** → **Create application** → แท็บ **Import an existing Git repository**
+1. **Workers & Pages** → **Create application** → **Import an existing Git repository**
 2. เลือก repo `astronien/romsgames-link-finder` และให้สิทธิ์ Cloudflare เข้าถึง
 3. ตั้งค่า build:
-   - **Root directory**: `workers`
-   - **Deploy command**: `npx wrangler deploy` (Cloudflare มักตรวจจับ wrangler.toml ให้เอง)
-4. **Save and Deploy** — ต่อไปทุกครั้งที่ push ไฟล์ใน `workers/` จะ deploy เอง
+   - **Project name**: `romsgames-api` (ให้ตรงกับ `name` ใน wrangler.toml — ถ้าจะใช้ชื่ออื่น ให้แก้ `name` ใน wrangler.toml ทั้ง 2 ไฟล์ให้ตรงกับโปรเจกต์ด้วย)
+   - **Root directory**: **เว้นว่างไว้** (config ที่ใช้คือ `wrangler.toml` ที่ root ซึ่งชี้ `main` ไปที่ `workers/src/index.js` และเสิร์ฟ `site/` ให้แล้ว)
+   - **Build command**: ปล่อยว่าง
+   - **Deploy command**: `npx wrangler deploy`
+4. **Save and Deploy** — ต่อไปทุกครั้งที่ push จะ deploy เอง
+
+> หมายเหตุ: เอกสารรุ่นก่อนบอกให้ตั้ง Root directory = `workers` — ตอนนี้เว้นว่างได้สบาย ๆ
+> (จะใส่ `workers` ก็ยังทำงานเหมือนกัน เพราะ `workers/wrangler.toml` เสิร์ฟ `../site` ให้ด้วย)
+
+## แก้ปัญหา: เปิดเว็บแล้วขึ้น "โหลดหมวดไม่สำเร็จ: HTTP 404"
+
+อาการนี้ = หน้าเว็บเปิดได้ แต่ `/api/catalog` ตอบ 404 กลับมา แปลว่า deployment ที่กำลังเปิดอยู่
+เป็น **static site อย่างเดียว (ไม่มี API)** — สาเหตุที่พบบ่อยและวิธีแก้:
+
+| สาเหตุ | วิธีแก้ |
+|---|---|
+| Cloudflare หา wrangler config ไม่เจอ จึงเดาเป็น static site (repo รุ่นก่อนไม่มี `wrangler.toml` ที่ root) | repo ตอนนี้มี config ครบแล้ว → เข้าแท็บ **Deployments** กด **Retry build** (หรือ push อะไรก็ได้เพื่อ trigger build) |
+| สร้างเป็น **Pages** แทนที่จะเป็น **Workers** | ลบโปรเจกต์นั้น สร้างใหม่ตามแบบ C (Pages จะไม่รัน `/api/*` ของเรา) |
+| เปิด frontend จากที่อื่นแล้ว base URL ผิด / มี `//` ซ้อน | router ยุบ `//` ให้แล้ว แต่ถ้าโดเมนผิดก็ช่วยไม่ได้ — เช็ค URL ด้วย curl ด้านล่าง |
+
+เช็คด้วย curl (เปลี่ยน `<account>` เป็น subdomain ของคุณ):
+
+```bash
+curl -i "https://romsgames-api.<account>.workers.dev/api/ping"
+# 200 {"ok":true,...}   = Worker ตัวจริงถูก deploy แล้ว
+# 404                   = ยังเป็น static site → กด Retry build ตามตารางด้านบน
+
+curl -i "https://romsgames-api.<account>.workers.dev/api/consoles"
+# 200 JSON หมวดเครื่อง  = ใช้ได้เต็มรูปแบบ เปิดหน้าเว็บที่ root ได้เลย
+# 502                   = คนละปัญหา! Worker ถูกต้องแต่ติดต่อเว็บต้นทางไม่ได้ (ดูหัวข้อความเสี่ยงด้านล่าง)
+```
+
+เช็คใน dashboard: ตัว Worker → **Deployments** → build log ของ deployment ล่าสุด
+ต้องเห็นบรรทัดแนว `Read 2 files from the assets directory .../site` และ `Uploaded romsgames-api`
+ถ้า log ขึ้น `Could not find wrangler.toml` แปลว่า Root directory ไม่ตรง → ไปแก้ที่ Settings → Build
 
 ## ทดสอบหลัง deploy
 
@@ -78,6 +128,8 @@ curl "$BASE/api/resolve?url=https://www.romsgames.net/gameboy-advance-rom-pokemo
 curl -L "$BASE/api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip
 curl -L -H "Range: bytes=0-999999" "$BASE/api/download?u=<ลิงก์ไฟล์>" -o part1.bin
 ```
+
+แล้วเปิด `$BASE/` ในเบราว์เซอร์ — หน้าคลังเกมต้องโหลดหมวดได้ทันที (หน้าเว็บกับ API อยู่ origin เดียวกัน ไม่ติด CORS)
 
 ## ต่างจาก Vercel (ที่ไม่ตัดสตรีมแล้ว)
 
@@ -100,11 +152,16 @@ curl -L -H "Range: bytes=0-999999" "$BASE/api/download?u=<ลิงก์ไฟ�
 
 ## เชื่อมกับ frontend / app เดิม
 
-- **`index.html`** (catalog บนเว็บ): แก้ base URL ของ API จาก `/api` เป็น `https://romsgames-api.<account>.workers.dev/api` (หรือ deploy ไว้บน Cloudflare Pages แล้วเรียกผ่าน custom domain เดียวกันก็ได้)
-- **`roms-link-finder.html`** (เวอร์ชันพกพา file://): ตั้ง API base เป็น URL ของ Worker ได้เลย เพราะ Worker เปิด CORS `*` ทุก endpoint
+- **`index.html`**: เปิดที่ URL ของ Worker ได้เลย — หน้าเว็บใช้ path สัมพัทธ์ `/api/...`
+  ยิง API ที่ origin เดียวกัน จึงไม่ต้องแก้โค้ดและไม่ติด CORS (Worker เวอร์ชันนี้เสิร์ฟหน้าเว็บให้ด้วย)
+- **`roms-link-finder.html`** (เวอร์ชันพกพา file://): ตั้ง API base เป็น URL ของ Worker ได้เลย เพราะเปิด CORS `*` ทุก endpoint
 - **`roms_app.py` / curl โลคัล**: ใช้แบบเดิมได้ตลอด (โหลดตรงจากเครื่องพร้อม Referer) — เก็บไว้เป็น fallback เมื่อ Worker โดน block
+
+**วิธีแก้หน้าเว็บในอนาคต:** ต้นฉบับคือ `index.html` / `docs.html` ที่ root — แก้เสร็จให้ก๊อปทับ
+`site/index.html` / `site/docs.html` ด้วยทุกครั้ง เพราะ Worker เสิร์ฟจากโฟลเดอร์ `site/`
+(หน้า `roms-catalog.html`, `roms-api-guide.html`, `roms-link-finder.html` ไม่ได้อยู่บน Worker — ใช้ผ่าน Vercel หรือเปิดจากไฟล์ตรง ๆ)
 
 ## Custom domain (เลือกได้)
 
 ถ้ามีโดเมนอยู่ใน Cloudflare อยู่แล้ว: Workers & Pages → ตัว Worker → **Settings** →
-**Domains & Routes** → **Add** → Custom domain — API จะอยู่ใต้โดเมนของคุณเอง
+**Domains & Routes** → **Add** → Custom domain — เว็บ + API จะอยู่ใต้โดเมนของคุณเอง

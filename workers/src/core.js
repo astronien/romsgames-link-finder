@@ -1,0 +1,307 @@
+// core.js — port ของ api/core.py สำหรับ Cloudflare Workers (JavaScript ES modules)
+// โมดูล logic กลางของ ROM Catalog API: fetch + parse + resolve ลิงก์ดาวน์โหลด
+//
+// กลไกสำคัญ (เหมือนต้นฉบับ Python):
+//   - ลิงก์ไฟล์จริงได้จากการ POST ไปที่ {หน้าเกม}/?download (body: mediaId=...)
+//   - เซิร์ฟเวอร์ไฟล์ (static.romsgames.net) บังคับว่า request ต้องมี header Referer
+//     open_file_stream() จึงแนบ Referer ให้เสมอ
+//   - cache ผล 15 นาที (Map ระดับ isolate) + หน่วง 300ms/คำขอ เพื่อความสุภาพต่อเว็บต้นทาง
+//
+// ข้อดีบน Workers: การส่ง response.body ต่อจาก fetch ของ upstream เป็น streaming
+// แท้ ๆ (ไม่ buffer ทั้งไฟล์) และไม่มี maxDuration ตัดสายกลางทางแบบ serverless
+
+export const UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+  + "(KHTML, like Gecko) Chrome/124.0 Safari/537.36");
+export const POLITE_DELAY_MS = 300;   // หน่วงก่อนยิงคำขอไปเว็บต้นทางแต่ละครั้ง
+export const CACHE_TTL = 900;         // วินาทีที่จำผลหน้า/ลิงก์ไว้
+
+// BASE ให้เป็น export let เพื่อรองรับการ override ใน test เท่านั้น
+// (production ไม่มีใครเรียก setBase — ค่าเดิมคือเว็บจริงตลอด)
+export let BASE = "https://www.romsgames.net";
+export function setBase(url) { BASE = url; }           // [test-only]
+export let ALLOWED_FILE_HOSTS = ["static.romsgames.net", "www.romsgames.net"];
+export let _allowHttp = false;
+export function setAllowedHosts(hosts, opts = {}) {    // [test-only]
+  ALLOWED_FILE_HOSTS = hosts;
+  _allowHttp = Boolean(opts.allowHttp);
+}
+
+// ---------------------------------------------------------------- ข้อผิดพลาด
+export class UpstreamHTTPError extends Error {
+  constructor(status, url) {
+    super(`HTTP ${status} จาก ${url}`);
+    this.name = "UpstreamHTTPError";
+    this.status = status;
+    this.url = url;
+  }
+}
+
+export class InvalidFileLinkError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "InvalidFileLinkError";
+  }
+}
+
+// ---------------------------------------------------------------- cache + throttle
+const _cache = new Map();
+let _lastHit = 0;
+
+function cacheGet(key) {
+  const hit = _cache.get(JSON.stringify(key));
+  if (hit && Date.now() - hit.t < CACHE_TTL * 1000) return hit.v;
+  return undefined;
+}
+
+function cacheSet(key, value) {
+  _cache.set(JSON.stringify(key), { t: Date.now(), v: value });
+}
+
+async function throttle() {
+  const wait = POLITE_DELAY_MS - (Date.now() - _lastHit);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  _lastHit = Date.now();
+}
+
+// ---------------------------------------------------------------- HTTP พื้นฐาน
+export async function httpGetText(url) {
+  const resp = await fetch(url, {
+    headers: {
+      "User-Agent": UA,
+      "Accept-Language": "en-US,en;q=0.9",
+      "Accept": "text/html,application/xhtml+xml",
+    },
+    redirect: "follow",
+  });
+  if (!resp.ok) throw new UpstreamHTTPError(resp.status, url);
+  return resp.text();
+}
+
+// ---------------------------------------------------------------- unescape HTML
+const _named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+export function htmlUnescape(s) {
+  return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
+    if (ent[0] === "#") {
+      const code = (ent[1] === "x" || ent[1] === "X")
+        ? parseInt(ent.slice(2), 16)
+        : parseInt(ent.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    }
+    return _named[ent] !== undefined ? _named[ent] : m;
+  });
+}
+
+// ---------------------------------------------------------------- แยกวิเคราะห์หน้า
+// (regex เหมือน api/core.py ทุกตัว)
+export const RE_MEDIA_ID = /data-media-id="(\d+)"/;
+export const RE_TITLE = /property="rv-program-name" content="([^"]+)"/;
+export const RE_OG_TITLE = /property="og:title" content="([^"]+)"/;
+export const RE_OG_IMAGE = /property="og:image" content="([^"]+)"/;
+export const RE_THUMB = /src="(https:\/\/cache\.downloadroms\.io\/[^"]+\.(?:jpe?g|png|webp))"/;
+
+export const RE_CARD_BLOCK = /<a href="\/([a-z0-9-]+-rom-[a-z0-9-]+)\/"[\s\S]*?<\/a>/g;
+export const RE_CARD_IMG = /src="(https:\/\/cache\.downloadroms\.io\/[^"]+\.(?:jpe?g|png|webp|gif))"/;
+export const RE_CARD_TITLE = /class="ml-2[^"]*">\s*([\s\S]*?)<\/div>/;
+export const RE_CARD_ALT = /alt="([^"]*)"/;
+
+export const RE_CONSOLE_CARD = new RegExp(
+  'href="/roms/([a-z0-9-]+)/"[^>]*>' +
+  '(?:(?:(?!<a )[\\s\\S])*?<img src="([^"]+)"[^>]*alt="([^"]*)")?' +
+  '(?:(?!<a )[\\s\\S])*?<div[^>]*>\\s*([^<]+?)\\s*</div>\\s*<div[^>]*>([\\d,]+) Games</div>',
+  "g",
+);
+
+export const RE_PAGE_LINK = /href="\/roms\/[a-z0-9-]+\/\?page=(\d+)/g;
+export const RE_CURRENT_PAGE = /[?&]page=(\d+)/;
+
+export function parseGamePage(url, html) {
+  const media = RE_MEDIA_ID.exec(html);
+  let title = "";
+  const t = RE_TITLE.exec(html);
+  if (t) title = htmlUnescape(t[1]);
+  if (!title) {
+    const og = RE_OG_TITLE.exec(html);
+    if (og) title = htmlUnescape(og[1]).split(" | Download ROMs")[0];
+  }
+  let consoleName = "";
+  const ogT = RE_OG_TITLE.exec(html);
+  if (ogT && ogT[1].includes(" - ")) {
+    const head = htmlUnescape(ogT[1]).split(" | Download ROMs")[0];
+    consoleName = head.split(" - ").slice(1).join(" - ");   // เหมือน split(" - ", 1)[1] ของ Python
+  }
+  const ogImg = RE_OG_IMAGE.exec(html);
+  const thumbMatch = ogImg ? null : RE_THUMB.exec(html);
+  const thumb = ogImg ? htmlUnescape(ogImg[1]) : (thumbMatch ? thumbMatch[1] : "");
+  return {
+    mode: "game", url,
+    mediaId: parseInt(media[1], 10),
+    title, console: consoleName, thumb,
+  };
+}
+
+export function parseGameCards(html) {
+  // ดึงการ์ดเกม (slug / ชื่อ / ภาพปก) จากหน้ารวมหรือหน้าค้นหา
+  const games = [];
+  const seen = new Set();
+  for (const m of html.matchAll(RE_CARD_BLOCK)) {
+    const slug = m[1];
+    if (seen.has(slug)) continue;
+    const block = m[0];
+    const t = RE_CARD_TITLE.exec(block);
+    if (!t) continue;   // ลิงก์ปุ่มชิปท้ายหน้าไม่มีการ์ดชื่อ → ข้าม
+    const title = t[1].replace(/<[^>]+>/g, " ");
+    const clean = htmlUnescape(title).replace(/\s+/g, " ").trim();
+    const img = RE_CARD_IMG.exec(block);
+    const alt = RE_CARD_ALT.exec(block);
+    seen.add(slug);
+    games.push({
+      slug,
+      url: BASE + "/" + slug + "/",
+      title: clean || (alt ? alt[1] : slug.replace(/-/g, " ")),
+      thumb: img ? htmlUnescape(img[1]) : "",
+    });
+  }
+  return games;
+}
+
+export function parseListingPage(url, html) {
+  const games = parseGameCards(html);
+  const pageNumbers = [];
+  for (const m of html.matchAll(RE_PAGE_LINK)) {
+    const n = parseInt(m[1], 10);
+    if (!pageNumbers.includes(n)) pageNumbers.push(n);
+  }
+  pageNumbers.sort((a, b) => a - b);
+  const cm = RE_CURRENT_PAGE.exec(url);
+  const cur = cm ? parseInt(cm[1], 10) : 1;
+  return {
+    mode: "listing", url, games,
+    page: cur, pages: pageNumbers,
+    prev: pageNumbers.includes(cur - 1) ? cur - 1 : null,
+    next: pageNumbers.includes(cur + 1) ? cur + 1 : null,
+  };
+}
+
+export async function fetchPage(url) {
+  const hit = cacheGet(["page", url]);
+  if (hit !== undefined) return hit;
+  await throttle();
+  const html = await httpGetText(url);
+  const data = RE_MEDIA_ID.test(html)
+    ? parseGamePage(url, html)
+    : parseListingPage(url, html);
+  cacheSet(["page", url], data);
+  return data;
+}
+
+export async function fetchConsoles() {
+  // รายชื่อหมวดเครื่องเกมทั้งหมดจากหน้า /roms/
+  const hit = cacheGet(["consoles"]);
+  if (hit !== undefined) return hit;
+  await throttle();
+  const html = await httpGetText(BASE + "/roms/");
+  const out = [];
+  const seen = new Set();
+  for (const m of html.matchAll(RE_CONSOLE_CARD)) {
+    const [, slug, icon, alt, name, cnt] = m;
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+    out.push({
+      slug,
+      url: `${BASE}/roms/${slug}/`,
+      name: htmlUnescape(alt || name).trim(),
+      count: parseInt(cnt.replace(/,/g, ""), 10),
+      icon: htmlUnescape(icon || ""),
+    });
+  }
+  const data = { mode: "catalog", consoles: out };
+  cacheSet(["consoles"], data);
+  return data;
+}
+
+export async function fetchSearch(q) {
+  // ค้นหาเกมทั้งเว็บ (หน้า /search/?q=... ของเว็บต้นทาง)
+  const hit = cacheGet(["search", q.toLowerCase()]);
+  if (hit !== undefined) return hit;
+  await throttle();
+  const url = BASE + "/search/?q=" + encodeURIComponent(q);
+  const html = await httpGetText(url);
+  const data = {
+    mode: "listing", url, games: parseGameCards(html),
+    page: 1, pages: [], prev: null, next: null,
+  };
+  cacheSet(["search", q.toLowerCase()], data);
+  return data;
+}
+
+export async function getDownloadLink(pageUrl, mediaId) {
+  // POST {page}/?download แล้วคืน dict สรุปลิงก์ + ข้อมูลไฟล์
+  const hit = cacheGet(["link", pageUrl, String(mediaId)]);
+  if (hit !== undefined) return hit;
+  await throttle();
+  const resp = await fetch(pageUrl + "?download", {
+    method: "POST",
+    headers: {
+      "User-Agent": UA,
+      "Accept-Language": "en-US,en;q=0.9",
+      "Accept": "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ mediaId: String(mediaId) }).toString(),
+  });
+  if (!resp.ok) throw new UpstreamHTTPError(resp.status, pageUrl + "?download");
+  let payload;
+  try {
+    payload = await resp.json();
+  } catch {
+    throw new Error("เว็บต้นทางตอบกลับมาไม่ใช่ JSON (อาจถูกจำกัดหรือปรับระบบ)");
+  }
+  const media = payload.media || {};
+  const asset = payload.asset || {};
+  let name = payload.downloadName || "file.zip";
+  try { name = decodeURIComponent(name); } catch { /* คงค่าเดิมถ้า decode ไม่ได้ */ }
+  const out = {
+    ok: Boolean(payload.downloadUrl),
+    url: payload.downloadUrl || "",
+    name,
+    size: media.size || 0,
+    source: media.sourceName || "",
+    hits: asset.hits || 0,
+    region: asset.region || "",
+  };
+  if (!out.ok) {
+    throw new Error("เว็บไม่ส่ง downloadUrl กลับมา (อาจถูกจำกัดหรือปรับระบบ)");
+  }
+  cacheSet(["link", pageUrl, String(mediaId)], out);
+  return out;
+}
+
+export async function openFileStream(fileUrl, rangeHeader) {
+  // เปิด stream ดาวน์โหลดไฟล์จริง (แนบ Referer ให้เสมอ) — คืน Response (stream ได้)
+  let host = "";
+  try { host = new URL(fileUrl).hostname; } catch { host = ""; }
+  const schemeOk = _allowHttp || fileUrl.startsWith("https://");
+  if (!schemeOk || !ALLOWED_FILE_HOSTS.includes(host)) {
+    throw new InvalidFileLinkError("ลิงก์ไฟล์ไม่ถูกต้อง (อนุญาตเฉพาะโดเมนของเว็บ)");
+  }
+  await throttle();
+  const headers = {
+    "User-Agent": UA,
+    "Referer": BASE + "/",   // เซิร์ฟเวอร์ไฟล์บังคับมี Referer
+    "Accept": "*/*",
+  };
+  if (rangeHeader) headers.Range = rangeHeader;
+  const resp = await fetch(fileUrl, { headers, redirect: "follow" });
+  if (!resp.ok) throw new UpstreamHTTPError(resp.status, fileUrl);
+  return resp;
+}
+
+export function isRomsUrl(url) {
+  try {
+    const host = new URL(url).hostname;
+    const baseHost = new URL(BASE).hostname;
+    return host === baseHost || host.endsWith("." + baseHost);
+  } catch {
+    return false;
+  }
+}

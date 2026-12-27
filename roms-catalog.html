@@ -314,7 +314,7 @@ async function openGame(url,title){
     '<span class="k">แหล่งไฟล์</span><span>'+esc(l.source||'-')+'</span>'+
     '<span class="k">ยอดโหลด</span><span>'+fmtHits(l.hits||0)+' ครั้ง</span></div>'+
     '<div class="actions"><a class="dlbtn" id="dl" href="'+esc(dlUrl)+'">⬇ ดาวน์โหลดเลย</a>'+
-    '<button class="copybtn" onclick="copyTxt(this,\''+esc(curl).replace(/'/g,"\\'").replace(/"/g,'&quot;')+'\')">คัดลอกคำสั่ง curl</button></div>'+ 
+    '<button class="copybtn" onclick="copyTxt(this,\''+esc(curl).replace(/'/g,"\\'").replace(/"/g,'&quot;')+'\')">คัดลอกคำสั่ง curl</button></div>'+
     '<p style="color:var(--dim);font-size:.72rem;margin:12px 0 0">ลิงก์นี้มีอายุสั้น — โหลดไม่สำเร็จให้ปิดหน้าต่างนี้แล้วเปิดใหม่ (ขอลิงก์สด) · ไฟล์ถูกส่งผ่าน API ซึ่งแนบ Referer ที่ต้นทางบังคับให้อัตโนมัติ</p>';
 }
 function closeModal(){$('ov').classList.remove('open');$('modal').innerHTML=''}

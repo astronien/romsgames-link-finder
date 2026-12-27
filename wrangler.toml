@@ -1,0 +1,17 @@
+# wrangler.toml (ที่ root ของ repo) — สำหรับ deploy แบบ C: เชื่อม Git repo เข้า Cloudflare Workers Builds
+#
+# ทำไมต้องมีไฟล์นี้: ตอน build จาก Git Cloudflare จะหา wrangler config ที่ root ของ repo เป็นอันดับแรก
+# ถ้าไม่เจอ มันจะเดาเองแล้ว deploy เป็น "static site อย่างเดียว" → หน้าเว็บเปิดได้แต่ /api/* ทุกตัว 404
+# (อาการที่เจอ: เปิดเว็บแล้วขึ้น "โหลดหมวดไม่สำเร็จ: HTTP 404")
+#
+# config อีกไฟล์อยู่ที่ workers/wrangler.toml (ใช้ตอน deploy แบบ A: รัน wrangler จากในโฟลเดอร์ workers/)
+
+name = "romsgames-api"
+main = "workers/src/index.js"
+compatibility_date = "2025-06-01"
+
+# เสิร์ฟหน้าเว็บ frontend จากโฟลเดอร์ site/ (สำเนาของ index.html + docs.html)
+# request ที่ตรงไฟล์ใน site/ → ส่งไฟล์ให้เลย | request อื่นเช่น /api/* → ส่งต่อให้ Worker จัดการ
+[assets]
+directory = "./site"
+not_found_handling = "none"

@@ -1,4 +1,4 @@
-# wrangler.toml — config ของ ROM Catalog API บน Cloudflare Workers
+# wrangler.toml — config ของ ROM Catalog API บน Cloudflare Workers (ใช้ตอน deploy แบบ A: รันจากโฟลเดอร์นี้)
 # ไม่มี binding เพิ่มเติม (ไม่ต้องสร้าง KV/R2 อะไร) — deploy ได้ทันที
 name = "romsgames-api"
 main = "src/index.js"
@@ -6,3 +6,9 @@ compatibility_date = "2025-06-01"
 
 # ถ้าอยากเปลี่ยนชื่อ subdomain ให้แก้ name ด้านบน
 # URL หลัง deploy: https://<name>.<account>.workers.dev
+
+# เสิร์ฟหน้าเว็บ frontend ด้วย: ไฟล์อยู่ที่ site/ ใน root ของ repo (มองจากโฟลเดอร์ workers/ = ../site)
+# request ที่ตรงไฟล์ → เสิร์ฟไฟล์เลย | request อื่นเช่น /api/* → ส่งต่อให้ Worker จัดการ
+[assets]
+directory = "../site"
+not_found_handling = "none"

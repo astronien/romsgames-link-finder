@@ -182,7 +182,10 @@ export default {
       return json({ error: "รองรับเฉพาะ GET/OPTIONS" }, 405);
     }
     const { pathname, searchParams } = new URL(request.url);
-    const p = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+    // normalize: ยุบ "//" ที่เกิดจากต่อ base URL ที่ลงท้าย / (เช่น BASE="https://x.workers.dev/" + "/api/...")
+    // แล้วค่อยตัด trailing slash — ทำให้ //api/ping และ /api/ping/ ตอบเหมือน /api/ping ไม่ติด 404
+    let p = pathname.replace(/\/{2,}/g, "/");
+    if (p.length > 1) p = p.replace(/\/+$/, "");
     try {
       switch (p) {
         case "/":

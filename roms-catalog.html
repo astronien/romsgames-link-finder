@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คลังเกม — ตัวอย่างใช้ ROM Backend API</title>
+<style>
+:root{--bg:#0b1220;--bg2:#0a1120;--card:#111a2e;--line:#22304d;--txt:#e6edf7;
+--dim:#8ea0bd;--acc:#10e9b0;--acc2:#4686ff;--warn:#ffb86b;--red:#ff6b81}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);line-height:1.55;
+font-family:'Segoe UI',system-ui,-apple-system,'Noto Sans Thai',sans-serif}
+.wrap{max-width:1060px;margin:0 auto;padding:0 clamp(10px,3vw,24px) 60px}
+/* header */
+header{position:sticky;top:0;z-index:40;background:rgba(11,18,32,.94);backdrop-filter:blur(8px);
+border-bottom:1px solid var(--line)}
+.hd{max-width:1060px;margin:0 auto;padding:10px clamp(10px,3vw,24px);display:flex;gap:10px;
+align-items:center;flex-wrap:wrap}
+.hd b{font-size:1.02rem;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--red);display:inline-block;margin-right:5px}
+.dot.on{background:var(--acc);box-shadow:0 0 8px rgba(16,233,176,.7)}
+.status{font-size:.78rem;color:var(--dim);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gear{margin-left:auto;background:var(--card);border:1px solid var(--line);color:var(--dim);
+border-radius:8px;padding:6px 12px;cursor:pointer;font-size:.85rem;white-space:nowrap}
+.gear:hover{color:var(--txt)}
+/* settings row */
+.setrow{display:none;background:var(--card);border-bottom:1px solid var(--line);padding:12px clamp(10px,3vw,24px)}
+.setrow.open{display:block}
+.setrow .inner{max-width:1060px;margin:0 auto;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.setrow label{display:flex;flex-direction:column;gap:4px;font-size:.72rem;color:var(--dim)}
+.setrow input{background:#0d1526;border:1px solid var(--line);border-radius:8px;color:var(--txt);
+padding:8px 10px;font-size:.85rem;font-family:ui-monospace,monospace;min-width:200px}
+.setrow .b1{flex:2}.setrow .b2{flex:1}
+.setbtn{background:var(--acc);color:#04241a;border:0;border-radius:8px;padding:9px 16px;font-weight:700;cursor:pointer}
+/* search */
+.searchrow{display:flex;gap:10px;margin:18px 0 6px;flex-wrap:wrap}
+.searchbox{flex:1;min-width:220px;position:relative}
+.searchbox input{width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;
+color:var(--txt);padding:12px 14px 12px 42px;font-size:.95rem}
+.searchbox input:focus{outline:none;border-color:var(--acc2)}
+.searchbox .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--dim)}
+.crumb{display:flex;gap:8px;align-items:center;margin:10px 0 14px;flex-wrap:wrap;font-size:.85rem;color:var(--dim)}
+.crumb button{background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:8px;
+padding:6px 12px;cursor:pointer;font-size:.82rem}
+.crumb button:hover{border-color:var(--acc)}
+/* banner */
+.banner{background:rgba(255,107,129,.08);border:1px solid var(--red);border-radius:12px;
+padding:14px 16px;margin:18px 0;font-size:.9rem}
+.banner code{background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--warn);
+font-family:ui-monospace,monospace;font-size:.85em;word-break:break-all}
+.banner button{margin-top:10px;background:var(--red);color:#fff;border:0;border-radius:8px;padding:8px 16px;
+font-weight:700;cursor:pointer}
+/* grids */
+.consoles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:14px}
+.consoles button{display:flex;flex-direction:column;align-items:center;gap:8px;background:var(--card);
+border:1px solid var(--line);border-radius:12px;padding:14px 8px;cursor:pointer;color:var(--txt);text-align:center}
+.consoles button:hover{border-color:var(--acc);transform:translateY(-2px);transition:.15s}
+.consoles img{width:44px;height:44px;object-fit:contain}
+.consoles .nm{font-size:.8rem;font-weight:600;line-height:1.3}
+.consoles .ct{font-size:.7rem;color:var(--dim)}
+.games{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px;margin-top:14px}
+.gcard{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+cursor:pointer;display:flex;flex-direction:column;position:relative}
+.gcard:hover{border-color:var(--acc2)}
+.gcard .ph{aspect-ratio:3/4;background:#0d1526;display:flex;align-items:center;justify-content:center;
+font-size:2rem;color:var(--dim)}
+.gcard img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block}
+.gcard .ti{padding:8px 10px;font-size:.78rem;font-weight:600;flex:1;line-height:1.35;
+display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dlmini{position:absolute;top:6px;right:6px;background:rgba(4,36,26,.85);color:var(--acc);border-radius:8px;
+font-size:.75rem;padding:4px 8px;opacity:0;transition:.15s}
+.gcard:hover .dlmini{opacity:1}
+/* pager */
+.pager{display:flex;gap:8px;align-items:center;justify-content:center;margin:18px 0 6px;flex-wrap:wrap}
+.pager button{background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:8px;
+padding:8px 14px;cursor:pointer;font-size:.85rem}
+.pager button:disabled{opacity:.35;cursor:default}
+.pager .pg{color:var(--dim);font-size:.85rem}
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(4,8,16,.75);display:none;z-index:60;
+align-items:center;justify-content:center;padding:16px}
+.overlay.open{display:flex}
+.modal{background:var(--card);border:1px solid var(--line);border-radius:16px;max-width:480px;width:100%;
+max-height:88vh;overflow-y:auto;padding:18px}
+.modal .top{display:flex;gap:10px;align-items:flex-start}
+.modal .top img{width:96px;border-radius:10px;flex-shrink:0}
+.modal h3{margin:0 0 2px;font-size:1.05rem}
+.modal .cons{color:var(--dim);font-size:.8rem}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:.85rem;margin:14px 0}
+.kv .k{color:var(--dim)}
+.modal .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.dlbtn{flex:1;min-width:170px;background:var(--acc);color:#04241a;border:0;border-radius:10px;
+padding:12px;font-weight:800;font-size:.95rem;cursor:pointer;text-align:center;text-decoration:none;display:block}
+.dlbtn:disabled{opacity:.4;cursor:wait}
+.copybtn{background:var(--card);border:1px solid var(--line);color:var(--dim);border-radius:10px;
+padding:12px 14px;cursor:pointer;font-size:.85rem}
+.closex{position:sticky;top:0;float:right;background:none;border:0;color:var(--dim);font-size:1.3rem;cursor:pointer}
+.spin{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--acc);border-radius:50%;
+animation:sp .8s linear infinite;margin:26px auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+.center{color:var(--dim);text-align:center;padding:30px 0}
+/* toast */
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--acc2);color:#fff;
+border-radius:10px;padding:10px 18px;font-size:.85rem;opacity:0;pointer-events:none;transition:.25s;z-index:70;max-width:90vw}
+#toast.show{opacity:1}
+a{color:var(--acc2)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hd">
+    <b>🎮 คลังเกม</b>
+    <span class="status"><span class="dot" id="dot"></span><span id="stt">กำลังเชื่อมต่อ API…</span></span>
+    <button class="gear" onclick="toggleSettings()">⚙ ตั้งค่า API</button>
+  </div>
+</header>
+<div class="setrow" id="setrow">
+  <div class="inner">
+    <label class="b1">Base URL ของ API
+      <input id="cfg-base" placeholder="http://127.0.0.1:8900"></label>
+    <label class="b2">API key (ถ้ามี)
+      <input id="cfg-key" placeholder="เว้นว่างถ้าไม่ได้ตั้ง --key"></label>
+    <button class="setbtn" onclick="saveSettings()">บันทึก &amp; เชื่อมต่อ</button>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="searchrow">
+    <div class="searchbox">
+      <span class="ico">🔍</span>
+      <input id="q" placeholder="ค้นหาชื่อเกมทั้งเว็บ เช่น zelda, pokemon, mario…">
+    </div>
+  </div>
+  <div class="crumb" id="crumb"></div>
+  <div class="banner" id="banner" style="display:none">
+    <b>ยังไม่เชื่อมต่อ API ได้</b> ที่ <span id="banner-base" style="color:var(--txt)"></span><br>
+    เปิดเซิร์ฟเวอร์ก่อน แล้วกดปุ่มด้านล่าง:<br>
+    <code>python3 roms_api.py</code> &nbsp;→&nbsp; API จะรันที่ <code>http://127.0.0.1:8900</code><br>
+    <button onclick="boot()">🔄 ลองเชื่อมต่อใหม่</button>
+  </div>
+  <div id="main"><div class="center">⏳ กำลังเชื่อมต่อ API…</div></div>
+  <div class="pager" id="pager" style="display:none"></div>
+</div>
+
+<div class="overlay" id="ov"><div class="modal" id="modal"></div></div>
+<div id="toast"></div>
+
+<script>
+/* ---------- config ---------- */
+const LSK='roms_catalog_cfg';
+let cfg={base:'http://127.0.0.1:8900',key:''};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem(LSK)||'{}'))}catch(e){}
+document.getElementById('cfg-base').value=cfg.base;
+document.getElementById('cfg-key').value=cfg.key;
+document.getElementById('banner-base').textContent=cfg.base;
+
+const $=id=>document.getElementById(id);
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function imgSrc(u){u=u||'';
+  if(u.startsWith('//'))return 'https:'+u;          // protocol-relative → บังคับ https (file:// ไม่งั้นพัง)
+  if(u.startsWith('/'))return 'https://www.romsgames.net'+u;  // site-relative → ผูกโดเมนต้นทาง
+  return u}
+function hdrs(){return cfg.key?{'X-API-Key':cfg.key}:{}}
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');
+  clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2200)}
+function fmtMB(b){return b>=1048576?(b/1048576).toFixed(1)+' MB':Math.ceil(b/1024)+' KB'}
+function fmtHits(h){return h>=1e6?(h/1e6).toFixed(1)+'M':h>=1e3?(h/1e3).toFixed(0)+'K':String(h)}
+
+async function call(path,timeoutMs=45000){
+  const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),timeoutMs);
+  try{
+    const r=await fetch(cfg.base+path,{headers:hdrs(),signal:ctl.signal});
+    const txt=await r.text();let j=null;try{j=JSON.parse(txt)}catch(_){}
+    return{ok:r.ok,status:r.status,j,txt};
+  }catch(e){return{ok:false,status:0,err:e.name==='AbortError'?'หมดเวลา (timeout)':e.message}}
+  finally{clearTimeout(t)}
+}
+
+/* ---------- state ---------- */
+let view='consoles';       // consoles | games | search
+let curSlug=null, curName='', curPage=1, pages=[], prev=null, next=null;
+let searchTimer=null;
+
+/* ---------- boot ---------- */
+async function boot(){
+  $('main').innerHTML='<div class="center">⏳ กำลังเชื่อมต่อ API…</div>';
+  $('banner').style.display='none';$('pager').style.display='none';$('crumb').innerHTML='';
+  const r=await call('/v1/ping',6000);
+  setStatus(r.ok&&r.j&&r.j.ok);
+  if(!(r.ok&&r.j&&r.j.ok)){
+    $('main').innerHTML='';
+    $('banner').style.display='block';
+    return;
+  }
+  loadConsoles();
+}
+function setStatus(on){
+  $('dot').className='dot'+(on?' on':'');
+  $('stt').textContent=on?('เชื่อมต่อ '+cfg.base+' แล้ว'):('ไม่พบ API ที่ '+cfg.base);
+}
+function toggleSettings(){$('setrow').classList.toggle('open')}
+function saveSettings(){
+  cfg.base=$('cfg-base').value.trim().replace(/\/+$/,'')||'http://127.0.0.1:8900';
+  cfg.key=$('cfg-key').value.trim();
+  try{localStorage.setItem(LSK,JSON.stringify(cfg))}catch(e){}
+  $('banner-base').textContent=cfg.base;
+  boot();
+}
+
+/* ---------- consoles ---------- */
+const CAT_TTL=15*60*1000;
+async function loadConsoles(force=false){
+  view='consoles';curSlug=null;
+  $('crumb').innerHTML='<b style="color:var(--txt)">เลือกหมวดเครื่องเกม</b>'+(force?'':'');
+  $('pager').style.display='none';
+  const ck='cat_cache_v2_'+cfg.base;   // v2 = API คืน URL ภาพแบบเต็มแล้ว (cache เก่ารูปแบบเดิมไม่ใช้)
+  if(!force){
+    try{const c=JSON.parse(localStorage.getItem(ck)||'null');
+      if(c&&Date.now()-c.t<CAT_TTL&&c.data.length){return renderConsoles(c.data)}
+    }catch(e){}
+  }
+  $('main').innerHTML='<div class="spin"></div>';
+  const r=await call('/v1/catalog');
+  if(!r.ok){renderApiError(r);return}
+  const consoles=(r.j&&r.j.consoles)||[];
+  try{localStorage.setItem(ck,JSON.stringify({t:Date.now(),data:consoles}))}catch(e){}
+  renderConsoles(consoles);
+}
+function renderConsoles(consoles){
+  $('main').innerHTML='<div class="consoles">'+consoles.map(c=>
+    '<button onclick="openConsole(\''+esc(c.slug)+'\',\''+esc(c.name).replace(/'/g,"\\'")+'\')">'+
+    (c.icon?'<img src="'+esc(imgSrc(c.icon))+'" alt="" loading="lazy" onerror="this.style.display=\'none\'">':'')+
+    '<span class="nm">'+esc(c.name)+'</span><span class="ct">'+c.count.toLocaleString()+' เกม</span></button>'
+  ).join('')+'</div>';
+}
+async function openConsole(slug,name){
+  view='games';curSlug=slug;curName=name;curPage=1;
+  $('q').value='';
+  $('crumb').innerHTML='<button onclick="loadConsoles()">← ทุกหมวด</button><b style="color:var(--txt)">'+esc(name)+'</b>';
+  await loadGames(1);
+}
+async function loadGames(p){
+  $('main').innerHTML='<div class="spin"></div>';$('pager').style.display='none';
+  const r=await call('/v1/consoles/'+encodeURIComponent(curSlug)+'/games?page='+p);
+  if(!r.ok){renderApiError(r);return}
+  const d=r.j||{};
+  prev=d.prev;next=d.next;pages=d.pages||[];curPage=d.page||p;
+  renderGames(d.games||[],false);
+}
+
+/* ---------- search ---------- */
+$('q').addEventListener('input',()=>{
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(()=>{
+    const q=$('q').value.trim();
+    if(q.length<2){if(view==='search')loadConsoles();return}
+    doSearch(q);
+  },450);
+});
+async function doSearch(q){
+  view='search';curSlug=null;
+  $('crumb').innerHTML='<button onclick="loadConsoles()">← ทุกหมวด</button><b style="color:var(--txt)">ผลค้นหา: “'+esc(q)+'”</b>';
+  $('main').innerHTML='<div class="spin"></div>';$('pager').style.display='none';
+  const r=await call('/v1/search?q='+encodeURIComponent(q));
+  if(!r.ok){renderApiError(r);return}
+  const d=r.j||{};
+  const n=(d.games||[]).length;
+  $('crumb').innerHTML+='<span>· เจอ '+n+' เกม</span>';
+  renderGames(d.games||[],true);
+}
+
+/* ---------- games grid ---------- */
+function renderGames(games,isSearch){
+  if(!games.length){
+    $('main').innerHTML='<div class="center">'+(isSearch?'ไม่พบเกมที่ค้นหา — ลองคำอื่น หรือเขียนชื่อภาษาอังกฤษ':'ไม่มีข้อมูล')+'</div>';
+    return;
+  }
+  $('main').innerHTML='<div class="games">'+games.map((g,i)=>
+    '<div class="gcard" onclick="openGame(\''+esc(g.url)+'\',\''+esc(g.title).replace(/'/g,"\\'")+'\')">'+
+    '<div class="ph">'+(g.thumb?'<img src="'+esc(imgSrc(g.thumb))+'" alt="" loading="lazy" onerror="this.parentNode.innerHTML=\'🎮\'">':'🎮')+'</div>'+
+    '<div class="ti">'+esc(g.title)+'</div><span class="dlmini">⬇ โหลด</span></div>'
+  ).join('')+'</div>';
+  if(isSearch){$('pager').style.display='none';return}
+  const pr=$('pager');
+  pr.style.display='flex';
+  pr.innerHTML=
+    '<button '+(prev?'':'disabled')+' onclick="loadGames('+prev+')">← ก่อนหน้า</button>'+
+    '<span class="pg">หน้า '+curPage+(pages.length?' / '+pages[pages.length-1]:'')+'</span>'+
+    '<button '+(next?'':'disabled')+' onclick="loadGames('+next+')">ถัดไป →</button>';
+}
+
+/* ---------- game modal ---------- */
+async function openGame(url,title){
+  $('ov').classList.add('open');
+  $('modal').innerHTML='<button class="closex" onclick="closeModal()">✕</button>'+
+    '<h3>'+esc(title)+'</h3><div class="cons">กำลังขอลิงก์ดาวน์โหลดจริง…</div><div class="spin"></div>';
+  const r=await call('/v1/link?url='+encodeURIComponent(url),90000);
+  if(!r.ok){$('modal').innerHTML='<button class="closex" onclick="closeModal()">✕</button><h3>'+esc(title)+
+    '</h3><div class="banner" style="display:block;margin-top:10px"><b>ขอลิงก์ไม่สำเร็จ</b><br>'+
+    esc(r.j&&r.j.error||r.err||('HTTP '+r.status))+
+    '<br><button onclick="openGame(\''+esc(url)+'\',\''+esc(title).replace(/'/g,"\\'")+'\')">ลองใหม่</button></div>';return}
+  const g=r.j, l=g.link||{};
+  const dlUrl=cfg.base+'/v1/download?u='+encodeURIComponent(l.url||'')+'&name='+encodeURIComponent(l.name||'rom.zip');
+  const curl='curl -L -o "'+(l.name||'rom.zip')+'" "'+dlUrl+'"';
+  $('modal').innerHTML=
+    '<button class="closex" onclick="closeModal()">✕</button>'+
+    '<div class="top">'+(g.thumb?'<img src="'+esc(imgSrc(g.thumb))+'" alt="">':'')+
+    '<div><h3>'+esc(g.title)+'</h3><div class="cons">'+esc(g.console||'')+'</div></div></div>'+
+    '<div class="kv">'+
+    '<span class="k">ไฟล์</span><span>'+esc(l.name||'-')+'</span>'+
+    '<span class="k">ขนาด</span><span>'+fmtMB(l.size||0)+'</span>'+
+    '<span class="k">ภูมิภาค</span><span>'+esc(l.region||'-')+'</span>'+
+    '<span class="k">แหล่งไฟล์</span><span>'+esc(l.source||'-')+'</span>'+
+    '<span class="k">ยอดโหลด</span><span>'+fmtHits(l.hits||0)+' ครั้ง</span></div>'+
+    '<div class="actions"><a class="dlbtn" id="dl" href="'+esc(dlUrl)+'">⬇ ดาวน์โหลดเลย</a>'+
+    '<button class="copybtn" onclick="copyTxt(this,\''+esc(curl).replace(/'/g,"\\'").replace(/"/g,'&quot;')+'\')">คัดลอกคำสั่ง curl</button></div>'+ 
+    '<p style="color:var(--dim);font-size:.72rem;margin:12px 0 0">ลิงก์นี้มีอายุสั้น — โหลดไม่สำเร็จให้ปิดหน้าต่างนี้แล้วเปิดใหม่ (ขอลิงก์สด) · ไฟล์ถูกส่งผ่าน API ซึ่งแนบ Referer ที่ต้นทางบังคับให้อัตโนมัติ</p>';
+}
+function closeModal(){$('ov').classList.remove('open');$('modal').innerHTML=''}
+$('ov').addEventListener('click',e=>{if(e.target===$('ov'))closeModal()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+function copyTxt(btn,txt){
+  const done=()=>{btn.textContent='คัดลอกแล้ว ✓';setTimeout(()=>btn.textContent='คัดลอกคำสั่ง curl',1400)};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,()=>fb(txt,done));
+  else fb(txt,done);
+}
+function fb(txt,done){const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);
+  ta.select();try{document.execCommand('copy');done()}catch(e){}document.body.removeChild(ta)}
+
+/* ---------- api error view ---------- */
+function renderApiError(r){
+  const msg=(r.j&&r.j.error)||r.err||('HTTP '+r.status);
+  $('main').innerHTML='<div class="banner" style="display:block"><b>เกิดข้อผิดพลาด</b><br>'+esc(msg)+
+    (r.status===0?'<br><br>เช็คว่าเซิร์ฟเวอร์ยังรันอยู่: <code>python3 roms_api.py</code>':'')+'</div>';
+}
+
+boot();
+</script>
+</body>
+</html>

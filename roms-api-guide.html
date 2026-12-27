@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือใช้งาน ROM Backend API v1</title>
+<style>
+:root{--bg:#0b1220;--bg2:#0a1120;--card:#111a2e;--line:#22304d;--txt:#e6edf7;
+--dim:#8ea0bd;--acc:#10e9b0;--acc2:#4686ff;--warn:#ffb86b;--red:#ff6b81;--get:#10e9b0}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--txt);line-height:1.65;
+font-family:'Segoe UI',system-ui,-apple-system,'Noto Sans Thai',sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:0 clamp(12px,3.5vw,28px) 60px}
+/* header */
+header{position:sticky;top:0;z-index:50;background:rgba(11,18,32,.92);backdrop-filter:blur(8px);
+border-bottom:1px solid var(--line)}
+.hd{max-width:920px;margin:0 auto;padding:10px clamp(12px,3.5vw,28px);display:flex;
+gap:10px;align-items:center;flex-wrap:wrap}
+.hd b{font-size:1.02rem;white-space:nowrap}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{color:var(--dim);text-decoration:none;font-size:.85rem;padding:4px 10px;border-radius:8px}
+nav a:hover{color:var(--txt);background:var(--card)}
+.pill{font-size:.8rem;border:1px solid var(--line);border-radius:999px;padding:4px 12px;
+color:var(--dim);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.pill.on{color:var(--acc);border-color:var(--acc)}
+.pill.off{color:var(--red);border-color:var(--red)}
+/* hero */
+.hero{padding:clamp(24px,5vw,44px) 0 8px}
+.hero h1{font-size:clamp(1.55rem,5.5vw,2.5rem);margin:0 0 10px}
+.hero h1 span{color:var(--acc)}
+.hero p{color:var(--dim);max-width:640px;margin:0 0 16px}
+.badges{display:flex;gap:8px;flex-wrap:wrap}
+.badges span{font-size:.78rem;border:1px solid var(--line);background:var(--card);
+border-radius:999px;padding:4px 12px;color:var(--dim)}
+/* sections */
+section{margin-top:clamp(34px,6vw,52px)}
+h2{font-size:clamp(1.2rem,4vw,1.55rem);margin:0 0 6px}
+h2 small{color:var(--dim);font-size:.72em;font-weight:400}
+.lead{color:var(--dim);margin:0 0 18px;font-size:.95rem}
+h3{font-size:1.05rem;margin:26px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+padding:clamp(14px,3vw,22px);margin-bottom:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.grid2 .card{margin-bottom:0}
+.stepnum{display:inline-block;width:26px;height:26px;border-radius:50%;background:var(--acc);
+color:#04241a;font-weight:800;text-align:center;line-height:26px;margin-right:8px;font-size:.9rem}
+/* code */
+.codewrap{position:relative;margin:12px 0}
+pre{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:14px;
+overflow-x:auto;font-size:.82rem;line-height:1.55;color:#cfe3ff;margin:0;
+font-family:ui-monospace,'Cascadia Code',Consolas,Menlo,monospace}
+.cbtn{position:absolute;top:8px;right:8px;background:var(--line);color:var(--dim);border:0;
+border-radius:8px;padding:4px 10px;font-size:.75rem;cursor:pointer}
+.cbtn:hover{color:var(--txt)}
+code{background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;
+font-size:.85em;color:var(--acc);word-break:break-all;font-family:ui-monospace,Consolas,monospace}
+pre code{border:0;padding:0;background:none}
+.term{color:var(--warn)}
+.term .cm{color:var(--dim)}
+/* tables */
+.tblwrap{overflow-x:auto;margin:10px 0}
+table{width:100%;border-collapse:collapse;font-size:.88rem;min-width:480px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--dim);font-weight:600;white-space:nowrap}
+td code{white-space:nowrap}
+/* method badges */
+.m{font-family:ui-monospace,Consolas,monospace;font-weight:800;font-size:.72rem;
+padding:3px 9px;border-radius:7px;background:rgba(16,233,176,.14);color:var(--get);
+letter-spacing:.5px;white-space:nowrap}
+.ephead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
+.ephead .path{font-family:ui-monospace,Consolas,monospace;font-size:.9rem;color:#cfe3ff;word-break:break-all}
+/* try-it */
+.try{background:var(--bg2);border:1px dashed var(--line);border-radius:10px;
+padding:12px;margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.try label{display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--dim);flex:1;min-width:130px}
+.try input{background:#0d1526;border:1px solid var(--line);border-radius:8px;color:var(--txt);
+padding:8px 10px;font-size:.85rem;width:100%;font-family:ui-monospace,monospace}
+.try input:focus{outline:none;border-color:var(--acc2)}
+.gobtn{background:var(--acc);color:#04241a;border:0;border-radius:8px;padding:9px 16px;
+font-weight:700;font-size:.85rem;cursor:pointer;white-space:nowrap}
+.gobtn:hover{filter:brightness(1.1)}
+.out{margin-top:10px;font-size:.82rem}
+.out .badge{font-weight:800;font-size:.75rem;border-radius:7px;padding:3px 10px}
+.out .badge.ok{background:rgba(16,233,176,.15);color:var(--acc)}
+.out .badge.err{background:rgba(255,107,129,.15);color:var(--red)}
+.out pre{margin-top:8px;max-height:340px}
+.hint{color:var(--dim);font-size:.8rem;margin-top:6px}
+/* flow */
+.flow{display:flex;flex-direction:column;gap:0}
+.fstep{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.fstep .ep{font-family:ui-monospace,monospace;color:var(--acc);font-size:.85rem;word-break:break-all}
+.fstep .take{color:var(--dim);font-size:.85rem;margin-top:6px}
+.farrow{text-align:center;color:var(--acc2);font-size:1.2rem;padding:2px 0}
+.farrow small{display:block;color:var(--dim);font-size:.7rem}
+/* tabs */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 0}
+.tabbtn{background:var(--card);border:1px solid var(--line);color:var(--dim);border-radius:9px;
+padding:7px 16px;font-size:.85rem;cursor:pointer;font-weight:600}
+.tabbtn.act{background:var(--acc2);border-color:var(--acc2);color:#fff}
+.codepane{display:none}
+/* misc */
+.note{border-left:3px solid var(--acc2);background:var(--card);padding:10px 14px;border-radius:0 10px 10px 0;
+font-size:.88rem;color:var(--dim);margin:14px 0}
+.note b{color:var(--txt)}
+.warnbox{border-left-color:var(--warn)}
+footer{margin-top:56px;color:var(--dim);font-size:.8rem;border-top:1px solid var(--line);padding-top:18px}
+a{color:var(--acc2)}
+.cfgrow{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+@media(max-width:640px){nav{display:none}.hd{justify-content:space-between}}
+</style>
+</head>
+<body>
+
+<header><div class="hd">
+  <b>📚 คู่มือ ROM API</b>
+  <nav>
+    <a href="#start">เริ่มใช้</a><a href="#rules">กติกา</a><a href="#eps">Endpoints</a>
+    <a href="#flow">Flow</a><a href="#errs">Errors</a><a href="#code">โค้ดตัวอย่าง</a>
+    <a href="#key">API Key</a><a href="#faq">ข้อควรรู้</a>
+  </nav>
+  <span class="pill" id="st">⏳ กำลังเช็คสถานะ API…</span>
+</div></header>
+
+<div class="wrap">
+
+<div class="hero">
+  <h1>คู่มือใช้งาน <span>ROM Backend API</span> v1</h1>
+  <p>REST API หลังบ้านสำหรับ app ของคุณ (เว็บ / iOS / Android) — ดึงข้อมูลคลังเกม
+  105 เครื่อง ค้นหา และดาวน์โหลดไฟล์ ผ่าน HTTP ล้วน ตอบกลับเป็น JSON ทุก endpoint
+  มี CORS เปิดเต็มที่ เรียกจากที่ไหนก็ได้ ใช้ไลบรารี HTTP มาตรฐานของภาษาไหนก็เชื่อมได้ทันที</p>
+  <div class="badges">
+    <span>JSON เท่านั้น</span><span>CORS: *</span><span>OpenAPI 3.0</span>
+    <span>Cache 15 นาที</span><span>ไฟล์เดียว ไม่ต้อง pip install</span>
+  </div>
+</div>
+
+<!-- ================= เริ่มใช้ ================= -->
+<section id="start">
+  <h2>เริ่มใช้งานใน 3 ขั้น <small>· 30 วินาที</small></h2>
+  <p class="lead">API มาจากไฟล์เดียว <code>roms_api.py</code> — รันขึ้นเป็นเซิร์ฟเวอร์แล้ว app ยิงได้เลย</p>
+
+  <div class="card">
+    <h3 style="margin-top:0"><span class="stepnum">1</span>รันเซิร์ฟเวอร์</h3>
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre class="term">python3 roms_api.py                          <span class="cm"># เครื่องตัวเอง → http://127.0.0.1:8900</span>
+python3 roms_api.py --host 0.0.0.0 --key mysecret   <span class="cm"># ขึ้นเซิร์ฟเวอร์จริง + บังคับ key</span></pre></div>
+    <p class="hint">เลือกพอร์ตอื่นได้ด้วย <code>--port 9000</code> | เซิร์ฟเวอร์นี้ไม่มีหน้าเว็บ UI — เป็น API ล้วนสำหรับ app</p>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0"><span class="stepnum">2</span>ทดสอบว่ายิงได้</h3>
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre class="term">curl http://127.0.0.1:8900/v1/ping</pre></div>
+    <p class="hint">ได้ตอบกลับแบบนี้ = พร้อมใช้:</p>
+    <pre>{"ok": true, "service": "roms-backend-api", "version": "1.0.0", "time": "2026-12-26T19:18:27+0000", "uptime_sec": 1.3}</pre>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0"><span class="stepnum">3</span>ดูเอกสารและตัวอย่างจริง</h3>
+    <p style="margin:4px 0">เปิดหน้านี้ (คู่มือที่กำลังอ่าน) กดปุ่ม <b style="color:var(--acc)">ลองเรียกเลย</b> ในแต่ละ endpoint ด้านล่าง
+    — ปุ่มพวกนี้ยิงไปที่ API จริง ตัวอย่าง response ทั้งหมดในหน้านี้คือผลจริงจาก API ไม่ใช่ตัวอย่างลอย ๆ
+    | นอกจากนี้ API ยังมีเอกสารในตัว: <a href="http://127.0.0.1:8900/v1/docs">/v1/docs</a> และสเปก
+    <a href="http://127.0.0.1:8900/v1/openapi.json">/v1/openapi.json</a> (เอาไป import Postman ได้)</p>
+  </div>
+</section>
+
+<!-- ================= กติกา ================= -->
+<section id="rules">
+  <h2>กติกาพื้นฐานที่ต้องรู้ก่อนเขียนโค้ด</h2>
+  <p class="lead">รู้ 6 ข้อนี้ = เขียน client ต่อได้ทุกภาษา ไม่ติดใจปัญหาแปลก ๆ</p>
+  <div class="grid2">
+    <div class="card"><b>1 · JSON เท่านั้น</b><p class="hint" style="margin:6px 0 0">ทุก endpoint ตอบ
+    <code>application/json; charset=utf-8</code> — ภาษาไหนก็ parse ได้ ไม่มี HTML/XML ให้งง</p></div>
+    <div class="card"><b>2 · CORS เปิดหมด</b><p class="hint" style="margin:6px 0 0">
+    <code>Access-Control-Allow-Origin: *</code> + รองรับ preflight <code>OPTIONS</code> —
+    app เว็บเรียกข้ามโดเมนได้ แม้เปิดหน้าเว็บจาก <code>file://</code></p></div>
+    <div class="card"><b>3 · Cache 15 นาที</b><p class="hint" style="margin:6px 0 0">ผลค้นหา/หน้ารวม/ลิงก์ถูกจำไว้
+    ใส่ <code>&amp;refresh=1</code> เพื่อบังคับดึงใหม่จากต้นทางเมื่อต้องการข้อมูลสด</p></div>
+    <div class="card"><b>4 · Throttle 0.3 วิ</b><p class="hint" style="margin:6px 0 0">คำขอที่ต้องไปเว็บต้นทางถูกหน่วง
+    0.3 วินาทีต่อครั้ง (คำขอที่ตอบจาก cache เร็วทันตา) — อย่ายิงพร้อมกันเป็นร้อยแล้วคาดหวังเร็ว</p></div>
+    <div class="card"><b>5 · Error รูปแบบเดียว</b><p class="hint" style="margin:6px 0 0">ทุก error ได้
+    <code>{"error":"ข้อความไทยอ่านรู้เรื่อง","code":"bad_request"}</code> + HTTP status ถูกต้อง
+    — ดูตารางเต็มใน <a href="#errs">หมวด Errors</a></p></div>
+    <div class="card"><b>6 · GET อย่างเดียว</b><p class="hint" style="margin:6px 0 0">ไม่มี POST/PUT/DELETE
+    — ทุกอย่างส่งผ่าน query string ทำให้ cache/curl/log ง่ายทั้งระบบ</p></div>
+  </div>
+</section>
+
+<!-- ================= Endpoints ================= -->
+<section id="eps">
+  <h2>Endpoints ทั้งหมด <small>· กด "ลองเรียกเลย" ได้จริงทุกการ์ด</small></h2>
+  <p class="lead">ตัวอย่าง response ทั้งหมดคือผลจริงจาก API — ตั้งค่าที่อยู่เซิร์ฟเวอร์ก่อนกดปุ่ม</p>
+
+  <div class="card">
+    <b>⚙️ ตั้งค่า Playground</b> (เก็บใน localStorage ของเบราว์เซอร์นี้)
+    <div class="cfgrow" style="margin-top:10px">
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--dim);flex:2;min-width:220px">
+        Base URL ของ API
+        <input id="cfg-base" style="background:#0d1526;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:8px 10px;font-size:.85rem;font-family:ui-monospace,monospace">
+      </label>
+      <label style="display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--dim);flex:1;min-width:140px">
+        API key (ถ้ามี)
+        <input id="cfg-key" placeholder="เว้นว่างถ้าไม่ได้ตั้ง --key" style="background:#0d1526;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:8px 10px;font-size:.85rem">
+      </label>
+      <button class="gobtn" onclick="saveSettings()">บันทึก + เช็คสถานะ</button>
+    </div>
+  </div>
+
+  <!-- ping -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/ping</span></div>
+    <p class="hint" style="margin:4px 0">health check — ไว้ให้ app เช็คว่าเซิร์ฟเวอร์ขึ้นแล้ว
+    (endpoint นี้ไม่ต้องใช้ key แม้เซิร์ฟเวอร์ตั้ง <code>--key</code>)</p>
+    <div class="try"><button class="gobtn" onclick="tryEp('ping')">ลองเรียกเลย</button></div>
+    <div class="out" id="out-ping"></div>
+  </div>
+
+  <!-- catalog -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/catalog</span></div>
+    <p class="hint" style="margin:4px 0">หมวดเครื่องเกมทั้งหมด 105 เครื่อง เรียงตามความนิยมของต้นทาง —
+    เอาไปสร้างหน้าเลือกหมวดของ app (แนะนำให้ app เก็บ cache นี้ไว้ในเครื่องผู้ใช้)</p>
+    <div class="tblwrap"><table>
+      <tr><th>param</th><th>จำเป็น</th><th>คำอธิบาย</th></tr>
+      <tr><td><code>refresh</code></td><td>ไม่</td><td>ใส่ <code>1</code> = ข้าม cache ดึงใหม่</td></tr>
+    </table></div>
+    <p class="hint" style="margin:4px 0">ตัวอย่าง response (3 รายการแรกจาก 105):</p>
+<pre>[{"slug":"nintendo-ds","url":"https://www.romsgames.net/roms/nintendo-ds/","name":"Nintendo DS",
+  "count":6195,"icon":"https://cache.downloadroms.io/static/6550cbb…/image.png"},
+ {"slug":"playstation-portable","url":"…/roms/playstation-portable/","name":"Playstation Portable",
+  "count":2207,"icon":"https://static.downloadroms.io/static/79a71fa…/image.png"},
+ {"slug":"gameboy-advance","url":"…/roms/gameboy-advance/","name":"Gameboy Advance",
+  "count":2304,"icon":"https://static.downloadroms.io/static/7097791…/image.png"}]</pre>
+    <div class="try"><button class="gobtn" onclick="tryEp('catalog')">ลองเรียกเลย</button></div>
+    <div class="out" id="out-catalog"></div>
+  </div>
+
+  <!-- games -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/consoles/{slug}/games?page=1</span></div>
+    <p class="hint" style="margin:4px 0">เกมในหมวดนั้น 36 เกม/หน้า เรียงตามความนิยม พร้อมข้อมูลเลื่อนหน้าครบ —
+    ใช้ค่า <code>next</code>/<code>prev</code> ที่ตอบกลับมาเป็นหน้าถัดไป/ก่อนหน้า (alias:
+    <code>/v1/games?console={slug}&amp;page=1</code> ให้ผลเหมือนกัน)</p>
+    <div class="tblwrap"><table>
+      <tr><th>param</th><th>จำเป็น</th><th>คำอธิบาย</th></tr>
+      <tr><td><code>{slug}</code></td><td>✓</td><td>จาก <code>catalog[].slug</code> เช่น <code>nintendo-64</code></td></tr>
+      <tr><td><code>page</code></td><td>ไม่</td><td>เลขหน้า (เริ่มที่ 1)</td></tr>
+    </table></div>
+    <p class="hint" style="margin:4px 0">ตัวอย่าง response (ตัดให้เหลือ 2 เกม — จริงมี 36):</p>
+<pre>{"mode":"listing","console":"nintendo-64","page":1,"prev":null,"next":2,
+ "pages":[1,2,3,4,5,6,7,8,9,10,11,12,13],"count":36,
+ "games":[
+  {"slug":"nintendo-64-rom-super-mario-64",
+   "url":"https://www.romsgames.net/nintendo-64-rom-super-mario-64/",
+   "title":"Super Mario 64",
+   "thumb":"https://cache.downloadroms.io/static/f748d44c…/image.jpeg"},
+  {"slug":"nintendo-64-rom-legend-of-zelda-the---ocarina-of-time-v12",
+   "url":"…","title":"Legend Of Zelda, The - Ocarina Of Time (V1.2)","thumb":"…"}]}</pre>
+    <div class="try">
+      <label>slug<input id="g-slug" value="nintendo-64"></label>
+      <label>page<input id="g-page" value="1"></label>
+      <button class="gobtn" onclick="tryEp('games')">ลองเรียกเลย</button>
+    </div>
+    <div class="out" id="out-games"></div>
+  </div>
+
+  <!-- search -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/search?q=…</span></div>
+    <p class="hint" style="margin:4px 0">ค้นหาชื่อเกมทั้งเว็บ ไม่ต้องเลือกหมวดก่อน — ช่องค้นหาของ app ใช้ตัวนี้</p>
+    <div class="tblwrap"><table>
+      <tr><th>param</th><th>จำเป็น</th><th>คำอธิบาย</th></tr>
+      <tr><td><code>q</code></td><td>✓</td><td>คำค้นภาษาอังกฤษ (ยาวได้สูงสุด 60 ตัวอักษร)</td></tr>
+    </table></div>
+    <p class="hint" style="margin:4px 0">ตัวอย่าง: <code>?q=zelda</code> → 47 ผลลัพธ์:</p>
+<pre>{"mode":"search","query":"zelda","count":47,
+ "games":[{"slug":"nintendo-64-rom-legend-of-zelda-the---ocarina-of-time-v12",
+   "url":"https://www.romsgames.net/nintendo-64-rom-legend-of-zelda-the---ocarina-of-time-v12/",
+   "title":"Legend Of Zelda, The - Ocarina Of Time (V1.2)",
+   "thumb":"https://cache.downloadroms.io/static/80b53f50…/image.jpg"}]}</pre>
+    <div class="try">
+      <label>q<input id="s-q" value="zelda"></label>
+      <button class="gobtn" onclick="tryEp('search')">ลองเรียกเลย</button>
+    </div>
+    <div class="out" id="out-search"></div>
+  </div>
+
+  <!-- game -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/game?url=…</span></div>
+    <p class="hint" style="margin:4px 0">ข้อมูลหน้าเกมรายตัว (จาก <code>games[].url</code> หรือ <code>search[].url</code>) —
+    ได้ mediaId ที่จำเป็นสำหรับขอลิงก์</p>
+    <div class="tblwrap"><table>
+      <tr><th>param</th><th>จำเป็น</th><th>คำอธิบาย</th></tr>
+      <tr><td><code>url</code></td><td>✓</td><td>URL หน้าเกมของ romsgames.net (ต้องเป็นหน้าเกม ไม่ใช่หน้ารวม)</td></tr>
+    </table></div>
+<pre>{"mode":"game","url":"https://www.romsgames.net/nintendo-64-rom-super-mario-64/",
+ "mediaId":3452,"title":"Super Mario 64","console":"Nintendo 64 (N64)",
+ "thumb":"https://cache.downloadroms.io/static/f748d44c…/image.jpeg"}</pre>
+    <div class="try">
+      <label>url<input id="u-url" value="https://www.romsgames.net/nintendo-64-rom-super-mario-64/"></label>
+      <button class="gobtn" onclick="tryEp('game')">ลองเรียกเลย</button>
+    </div>
+    <div class="out" id="out-game"></div>
+  </div>
+
+  <!-- link -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/link?url=…</span></div>
+    <p class="hint" style="margin:4px 0">ขอลิงก์ดาวน์โหลดจริงของเกม — API ยิงคำขอไปเว็บต้นทางให้แล้วสรุปมาให้
+    พร้อมขนาดไฟล์ แหล่งไฟล์ ภูมิภาค และยอดดาวน์โหลด <b>ตอบช้ากว่า endpoint อื่นเล็กน้อยเพราะต้องขอสด</b></p>
+    <p class="hint" style="margin:4px 0">ตัวอย่าง response จริง (ของ Super Mario 64):</p>
+<pre>{"mode":"game","mediaId":3452,"title":"Super Mario 64","console":"Nintendo 64 (N64)",
+ "thumb":"…","link":{
+   "ok":true,
+   "url":"https://static.romsgames.net/a20261226mHlQRuo0Wld/output.bin",
+   "name":"Super Mario 64.zip",
+   "size":6099886,
+   "source":"vimm","hits":4313390,"region":"US"}}</pre>
+    <div class="note warnbox"><b>ลิงก์มีอายุจำกัด!</b> สังเกตรหัส <code>a20261226…</code> ในลิงก์ —
+    มีวันที่ฝังอยู่ พ้นวันนั้นลิงก์ตาย ทางที่ถูกคือ <b>ขอลิงก์สดทันทีก่อนโหลดเสมอ</b>
+    ไม่เก็บลิงก์ไว้ใน app ข้ามวัน ถ้าโหลดไม่ได้ให้เรียก <code>/v1/link</code> ใหม่ (ใส่ <code>&amp;refresh=1</code> ได้)</div>
+    <div class="try">
+      <label>url<input id="l-url" value="https://www.romsgames.net/nintendo-64-rom-super-mario-64/"></label>
+      <button class="gobtn" onclick="tryEp('link')">ลองเรียกเลย</button>
+    </div>
+    <div class="out" id="out-link"></div>
+  </div>
+
+  <!-- download -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/download?u=…&amp;name=…</span></div>
+    <p class="hint" style="margin:4px 0">ต่อท่อส่งไฟล์จริง — API ไปโหลดจากเซิร์ฟเวอร์ไฟล์ต้นทาง
+    <b>พร้อมแนบ Referer ที่ต้นทางบังคับ</b> แล้วส่งต่อให้ app ของคุณ รองรับ <code>Range</code>
+    (ต่อโหลด/resume) และส่ง <code>Content-Disposition</code> ให้ชื่อไฟล์ถูกต้อง</p>
+    <div class="tblwrap"><table>
+      <tr><th>param</th><th>จำเป็น</th><th>คำอธิบาย</th></tr>
+      <tr><td><code>u</code></td><td>✓</td><td>ลิงก์ไฟล์จาก <code>link.url</code> (โดเมน static.romsgames.net / www.romsgames.net เท่านั้น)</td></tr>
+      <tr><td><code>name</code></td><td>ไม่</td><td>ชื่อไฟล์ที่ต้องการ เช่น <code>Super Mario 64.zip</code></td></tr>
+    </table></div>
+    <div class="note warnbox"><b>ทำไม app ต้องโหลดผ่าน endpoint นี้?</b> — ลิงก์ <code>link.url</code> ตรง ๆ
+    ต้องมี header <code>Referer: https://www.romsgames.net/</code> เท่านั้นถึงโหลดได้ ซึ่ง fetch ปกติของเว็บ
+    <b>ห้ามตั้ง Referer เอง</b> (forbidden header) จึงโหลดตรงไม่ได้ — ตัว API เท่านั้นที่แนบให้ได้
+    (native app ใน iOS/Android บางตัวตั้ง Referer ได้ แต่ใช้ endpoint นี้แล้วง่ายสุดและเหมือนกันทุกแพลตฟอร์ม)</div>
+    <p class="hint">ทดลองได้ทันทีผ่าน <a href="roms-catalog.html">หน้า Catalog ตัวอย่าง (roms-catalog.html)</a> —
+    กดเกมแล้วกดปุ่มดาวน์โหลด หรือใช้ curl:</p>
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre class="term">curl -L -o "super-mario-64.zip" \
+  "http://127.0.0.1:8900/v1/download?u=ลิงก์จากlink.url&amp;name=Super%20Mario%2064.zip"</pre></div>
+  </div>
+
+  <!-- docs/openapi -->
+  <div class="card">
+    <div class="ephead"><span class="m">GET</span><span class="path">/v1/docs</span><span class="m" style="margin-left:8px">GET</span><span class="path">/v1/openapi.json</span></div>
+    <p class="hint" style="margin:4px 0">เอกสารในตัวของ API เอง (สั้น) และสเปก OpenAPI 3.0 ฉบับเครื่องอ่าน —
+    import ลง Postman/Insomnia ได้เลย หรือใช้สร้าง client อัตโนมัติ:
+    <code>openapi-generator generate -i http://127.0.0.1:8900/v1/openapi.json -g dart -o ./client</code></p>
+  </div>
+</section>
+
+<!-- ================= Flow ================= -->
+<section id="flow">
+  <h2>Flow การเรียกใน app จริง</h2>
+  <p class="lead">ลำดับ 4 ขั้นนี้คือทั้งหมดที่ app ต้องทำ — แต่ละขั้นเอาค่าจาก response ขั้นก่อนไปใช้ต่อ</p>
+  <div class="flow">
+    <div class="fstep"><span class="stepnum">1</span><span class="ep">GET /v1/catalog</span>
+      <div class="take">หน้าแรกของ app → แสดงรายการหมวดเครื่อง → เก็บ <code>consoles[].slug</code> กับ <code>name</code>/<code>icon</code> ไว้แสดง (แนะนำ cache ในเครื่องผู้ใช้เพราะข้อมูลนี้เปลี่ยนช้า)</div></div>
+    <div class="farrow">↓ <small>เลือกหมวดแล้ว</small></div>
+    <div class="fstep"><span class="stepnum">2</span><span class="ep">GET /v1/consoles/{slug}/games?page=N</span>
+      <div class="take">แสดงกริดเกมพร้อมภาพปก (<code>games[].thumb</code>) → เลื่อนหน้าด้วยค่า <code>next</code>/<code>prev</code>/<code>pages</code> ที่ API ส่งมาให้เอง → เก็บ <code>games[].url</code> ของเกมที่ผู้ใช้แตะ</div></div>
+    <div class="farrow">↓ <small>ผู้ใช้แตะเกม / กดปุ่มโหลด</small></div>
+    <div class="fstep"><span class="stepnum">3</span><span class="ep">GET /v1/link?url={game.url}</span>
+      <div class="take">สปินเนอร์สั้น ๆ (ต้องขอสดจากต้นทาง) → ได้ <code>link.name</code> (ชื่อไฟล์), <code>link.size</code> (โชว์เป็น MB), <code>link.region</code> และ <code>link.url</code> ที่ยังสดอยู่</div></div>
+    <div class="farrow">↓ <small>ยืนยันดาวน์โหลด</small></div>
+    <div class="fstep"><span class="stepnum">4</span><span class="ep">GET /v1/download?u={link.url}&amp;name={link.name}</span>
+      <div class="take">สตรีมไฟล์ลงดิสก์ — โหลดค้างได้ (ส่ง <code>Range</code> header ต่อได้เลย) ถ้าโหลดพังกลางทาง/ลิงก์ตาย กลับไปขั้น 3 ขอลิงก์ใหม่</div></div>
+  </div>
+  <div class="note">ทางเลือกหมวดค้นหา: เมื่อผู้ใช้พิมพ์ค้นหา ใช้ <code>GET /v1/search?q=…</code> แทนขั้น 1–2
+  แล้วดำเนินต่อที่ขั้น 3 ด้วย <code>search[].url</code> ได้เลย — flow เดียวกัน</div>
+</section>
+
+<!-- ================= Errors ================= -->
+<section id="errs">
+  <h2>รูปแบบ Error และวิธีจัดการใน app</h2>
+  <p class="lead">ทุก error เป็น JSON รูปแบบเดียวกัน — แค่ switch ตาม <code>code</code> ก็ครอบคลุมทุกกรณี</p>
+<pre>{"error":"ชื่อหมวดเครื่อง (console) ไม่ถูกต้อง — ดูรายชื่อที่ /v1/catalog","code":"bad_request"}</pre>
+  <div class="tblwrap"><table>
+    <tr><th>code</th><th>HTTP</th><th>สาเหตุที่พบบ่อย</th><th>app ควรทำ</th></tr>
+    <tr><td><code>bad_request</code></td><td>400</td><td>ลืมใส่ <code>q</code>/<code>url</code>/<code>console</code> หรือรูปแบบผิด</td><td>แก้ request (มักเป็นบั๊กของเราเอง)</td></tr>
+    <tr><td><code>not_found</code></td><td>404</td><td>พิมพ์ path endpoint ผิด</td><td>เรียก <code>GET /</code> ดูรายการ endpoint ที่มี</td></tr>
+    <tr><td><code>unauthorized</code></td><td>401</td><td>ไม่ส่ง key หรือ key ผิด (เมื่อเซิร์ฟเวอร์ตั้ง <code>--key</code>)</td><td>แนบ <code>X-API-Key</code> หรือ <code>?key=</code></td></tr>
+    <tr><td><code>upstream_error</code></td><td>502</td><td>เว็บต้นทางล่ม/ถูกจำกัด, ลิงก์หมดอายุ, เว็บปรับโครงสร้าง</td><td>ลองใหม่หลังพักสักครู่ + <code>refresh=1</code>; แจ้งผู้ใช้ด้วยข้อความ <code>error</code> ที่ได้มา</td></tr>
+    <tr><td><code>server_error</code></td><td>500</td><td>บั๊กภายใน API</td><td>ดู <code>error</code> (มีชนิด exception) รายงานมาที่ผู้ดูแล API</td></tr>
+  </table></div>
+  <div class="note">เคสเครือข่ายล้วน (เซิร์ฟเวอร์ปิด / DNS พัง) จะไม่มี response เลย —
+  client ต้อง catch connection error แยกไว้ด้วยเสมอ (ดูตัวอย่างโค้ดในหมวดถัดไป)</div>
+</section>
+
+<!-- ================= โค้ดตัวอย่าง ================= -->
+<section id="code">
+  <h2>โค้ดตัวอย่างพร้อมใช้ <small>· ค้นหา → ขอลิงก์ → ดาวน์โหลด ครบทุกภาษา</small></h2>
+  <p class="lead">เลือกภาษาที่ app คุณใช้ — โค้ดทั้งหมดรันได้จริง ตัวอย่างใช้เกมที่ยืนยันแล้วในคู่มือนี้</p>
+  <div class="tabs">
+    <button class="tabbtn act" onclick="tab('curl',this)">curl / Terminal</button>
+    <button class="tabbtn" onclick="tab('js',this)">JavaScript (เว็บ)</button>
+    <button class="tabbtn" onclick="tab('py',this)">Python</button>
+    <button class="tabbtn" onclick="tab('dart',this)">Dart / Flutter (มือถือ)</button>
+  </div>
+
+  <div class="codepane" id="code-curl">
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre class="term"><span class="cm"># 1) หมวดเครื่องทั้งหมด</span>
+curl "http://127.0.0.1:8900/v1/catalog"
+
+<span class="cm"># 2) เกมในหมวด Nintendo 64 หน้า 1</span>
+curl "http://127.0.0.1:8900/v1/consoles/nintendo-64/games?page=1"
+
+<span class="cm"># 3) ค้นหาเกม</span>
+curl "http://127.0.0.1:8900/v1/search?q=zelda"
+
+<span class="cm"># 4) ขอลิงก์ดาวน์โหลดจริง (จาก url ของเกม)</span>
+curl "http://127.0.0.1:8900/v1/link?url=https://www.romsgames.net/nintendo-64-rom-super-mario-64/"
+
+<span class="cm"># 5) ดาวน์โหลดไฟล์จริง (ต้องผ่าน API เสมอ — ตัว API แนบ Referer ให้เอง)</span>
+curl -L -o "super-mario-64.zip" \
+  "http://127.0.0.1:8900/v1/download?u=ลิงก์จากขั้น4&amp;name=Super%20Mario%2064.zip"
+
+<span class="cm"># กรณีเซิร์ฟเวอร์ตั้ง --key</span>
+curl -H "X-API-Key: mysecret" "http://127.0.0.1:8900/v1/catalog"</pre></div>
+  </div>
+
+  <div class="codepane" id="code-js">
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre>const BASE = "http://127.0.0.1:8900";
+
+async function api(path) {
+  const r = await fetch(BASE + path);            // CORS เปิดหมด เรียกข้ามโดเมนได้
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);        // {"error","code"} จาก API
+  return data;
+}
+
+// ค้นหาเกม → [{slug, url, title, thumb}, ...]
+async function searchGames(q) {
+  const d = await api(`/v1/search?q=${encodeURIComponent(q)}`);
+  return d.games;
+}
+
+// เกมในหมวด (เลื่อนหน้าด้วย d.next / d.prev)
+async function listGames(slug, page = 1) {
+  return api(`/v1/consoles/${encodeURIComponent(slug)}/games?page=${page}`);
+}
+
+// ขอลิงก์ดาวน์โหลด → {url, name, size, source, hits, region}
+async function getLink(gameUrl) {
+  const d = await api(`/v1/link?url=${encodeURIComponent(gameUrl)}`);
+  return d.link;
+}
+
+// ดาวน์โหลดไฟล์จริง (เว็บ) → Blob เอาไปสร้างลิงก์ดาวน์โหลดต่อ
+async function downloadRom(gameUrl) {
+  const link = await getLink(gameUrl);
+  const u = encodeURIComponent(link.url), n = encodeURIComponent(link.name);
+  const r = await fetch(`${BASE}/v1/download?u=${u}&amp;name=${n}`);
+  if (!r.ok) throw new Error("โหลดไฟล์ไม่สำเร็จ HTTP " + r.status);
+  return { blob: await r.blob(), name: link.name, size: link.size };
+}
+
+// ใช้จริง
+const games = await searchGames("zelda");
+const rom = await downloadRom(games[0].url);
+const a = Object.assign(document.createElement("a"),
+  { href: URL.createObjectURL(rom.blob), download: rom.name });
+a.click();</pre></div>
+  </div>
+
+  <div class="codepane" id="code-py">
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre>import requests
+
+BASE = "http://127.0.0.1:8900"
+
+# ค้นหา → เอา url ของเกมแรก
+games = requests.get(f"{BASE}/v1/search", params={"q": "zelda"}, timeout=30).json()
+game_url = games["games"][0]["url"]
+
+# ขอลิงก์จริง
+link = requests.get(f"{BASE}/v1/link", params={"url": game_url},
+                    timeout=60).json()["link"]
+print(link["name"], round(link["size"] / 1048576, 1), "MB",
+      "| region:", link["region"])
+
+# สตรีมดาวน์โหลดลงไฟล์
+r = requests.get(f"{BASE}/v1/download",
+                 params={"u": link["url"], "name": link["name"]},
+                 stream=True, timeout=600)
+r.raise_for_status()
+with open(link["name"], "wb") as f:
+    for chunk in r.iter_content(65536):
+        f.write(chunk)
+print("บันทึกแล้ว:", link["name"])</pre></div>
+  </div>
+
+  <div class="codepane" id="code-dart">
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre>import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+
+const base = 'http://127.0.0.1:8900';  // บนมือถือจริงใช้ IP เครื่องที่รัน API
+
+Future&lt;Map&lt;String, dynamic&gt;&gt; getLink(String gameUrl) async {
+  final r = await http.get(Uri.parse(
+      '$base/v1/link?url=${Uri.encodeComponent(gameUrl)}'));
+  final d = jsonDecode(r.body) as Map&lt;String, dynamic&gt;;
+  if (r.statusCode != 200) throw Exception(d['error']);
+  return d['link'];
+}
+
+Future&lt;void&gt; downloadRom(String gameUrl) async {
+  final link = await getLink(gameUrl);
+  final u = Uri.encodeComponent(link['url']);
+  final n = Uri.encodeComponent(link['name']);
+  final r = await http.get(Uri.parse('$base/v1/download?u=$u&amp;name=$n'));
+  if (r.statusCode != 200) throw Exception('โหลดไฟล์ไม่สำเร็จ ${r.statusCode}');
+  final file = File('${Directory.systemTemp.path}/${link['name']}');
+  await file.writeAsBytes(r.bodyBytes);
+  print('บันทึกแล้ว: ${link['name']}'
+      '(${(r.bodyBytes.length / 1048576).toStringAsFixed(1)} MB)');
+}</pre></div>
+    <p class="hint">เพิ่ม <code>http: ^1.2.0</code> ใน pubspec.yaml | ไฟล์ใหญ่ (>50 MB) แนะนำ
+    stream ลงไฟล์แทน bodyBytes หรือยิง <code>/v1/download</code> ผ่าน download manager ของ OS</p>
+  </div>
+</section>
+
+<!-- ================= API Key ================= -->
+<section id="key">
+  <h2>ป้องกัน API ด้วย Key</h2>
+  <p class="lead">ตอนรันในเครื่องตัวเองไม่ต้องใช้ key ก็ได้ แต่เมื่อขึ้นเซิร์ฟเวอร์สาธารณะให้ตั้งเสมอ</p>
+  <div class="card">
+    <div class="codewrap"><button class="cbtn" onclick="cp(this)">คัดลอก</button>
+<pre class="term">python3 roms_api.py --host 0.0.0.0 --key mysecret123</pre></div>
+    <p class="hint">เมื่อตั้งแล้ว <b>ทุก endpoint ต้องมี key</b> ยกเว้น <code>/v1/ping</code> (ให้ health check ทำงานได้)
+    — ส่งได้ 2 ทาง เลือกอันไหนก็ได้:</p>
+    <div class="tblwrap"><table>
+      <tr><th>ทาง</th><th>ตัวอย่าง</th></tr>
+      <tr><td>Header (แนะนำ)</td><td><code>X-API-Key: mysecret123</code></td></tr>
+      <tr><td>Query param</td><td><code>/v1/catalog?key=mysecret123</code></td></tr>
+    </table></div>
+    <p class="hint">ถ้า key ไม่ถูก: <code>401</code> + <code>{"error":"API key ไม่ถูกต้อง — ส่งทาง header X-API-Key หรือ ?key=","code":"unauthorized"}</code>
+    | สเปก OpenAPI จะประกาศ security ให้เองเมื่อเซิร์ฟเวอร์ตั้ง key — import Postman แล้วกรอก key ใน Auth ได้เลย</p>
+  </div>
+</section>
+
+<!-- ================= FAQ ================= -->
+<section id="faq">
+  <h2>ข้อควรรู้ / คำถามที่เจอบ่อย</h2>
+  <div class="card">
+    <h3 style="margin-top:0">ลิงก์ดาวน์โหลดใช้ได้นานแค่ไหน?</h3>
+    <p class="hint" style="margin:0">สั้นมาก (มีวันที่ฝังในรหัสลิงก์) — กติกาคือ <b>ขอลิงก์สดก่อนโหลดเสมอ</b>
+    และถ้าโหลดไม่สำเร็จให้เรียก <code>/v1/link</code> ใหม่ อย่าเก็บลิงก์ลง database ของ app</p>
+    <h3>ภาพปก (thumb/icon) ใช้ได้เลยไหม?</h3>
+    <p class="hint" style="margin:0">ได้ — CDN ภาพไม่บังคับ Referer ชี้ <code>&lt;img src&gt;</code> ตรง ๆ ได้ทั้งเว็บและมือถือ
+    (บางเกมไม่มีปก ค่า <code>thumb</code> จะเป็นสตริงว่าง — เตรียม placeholder ไว้)</p>
+    <h3>เรียกพร้อมกันเยอะ ๆ ได้ไหม?</h3>
+    <p class="hint" style="margin:0">คำขอที่ตอบจาก cache เร็วและทำขนานได้เต็มที่ แต่คำขอที่ต้องไปต้นทางถูกหน่วง
+    0.3 วินาที/คำขอเป็นคิว — ดีไซน์ app ให้โหลดทีละหน้า (36 เกม) แล้วปกติสุด ลิงก์ (<code>/v1/link</code>)
+    <b>ทำแบบทีละเกม</b> ห้ามวนขอลิงก์ 30 เกมพร้อมกัน</p>
+    <h3>ข้อมูลหาย/เพี้ยนเมื่อไรควรใส่ refresh=1?</h3>
+    <p class="hint" style="margin:0">cache 15 นาทีต่อ URL — ปกติไม่ต้องใส่ ใช้เมื่อเพิ่งเข้าเกมใหม่ที่เพิ่งอัปบนต้นทาง
+    หรือเจอผลแปลก ๆ แล้วอยากยืนยันว่าไม่ใช่ cache เก่า</p>
+    <h3>จะเปลี่ยนจาก localhost เป็นเซิร์ฟเวอร์จริงทำได้ไหม?</h3>
+    <p class="hint" style="margin:0">ได้ — รัน <code>python3 roms_api.py --host 0.0.0.0 --key …</code> บน VPS แล้วเปลี่ยน
+    Base URL ใน app เป็น <code>http://ip:8900</code> (หรือเอา nginx ครอบเพื่อได้ https + domain) —
+    แนะนำให้ app มีหน้าตั้งค่า Base URL เผื่อเปลี่ยน ไม่ hardcode</p>
+    <h3>ข้อกฎหมาย?</h3>
+    <p class="hint" style="margin:0">ไฟล์ ROM ส่วนใหญ่มีลิขสิทธิ์ — app ควรใช้กับไฟล์ที่กฎหมายพื้นที่ของผู้ใช้อนุญาต
+    เท่านั้น (สำรองแผ่นที่มีอยู่จริง / โฮมเบรว์ / สาธารณสมบัติ) และ API นี้ถูกจำกัดให้ติดต่อ
+    romsgames.net เท่านั้นตามที่ออกแบบไว้</p>
+  </div>
+</section>
+
+<footer>
+  ROM Backend API v1.0.0 · คู่มือฉบับใช้งาน · ตัวอย่าง response ทั้งหมดเก็บจาก API จริงวันที่ 2026-12-26 ·
+  ไฟล์ประกอบ: <code>roms_api.py</code> (ตัว API) · <a href="roms-catalog.html">roms-catalog.html</a> (หน้าตัวอย่างเรียก API จริง) ·
+  <code>roms_app.py</code> (แอปหน้าเว็บแบบเดิม)
+</footer>
+
+</div>
+
+<script>
+const LS='roms_api_guide';
+let cfg={base:'http://127.0.0.1:8900',key:''};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem(LS)||'{}'))}catch(e){}
+document.getElementById('cfg-base').value=cfg.base;
+document.getElementById('cfg-key').value=cfg.key;
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function hdrs(){return cfg.key?{'X-API-Key':cfg.key}:{}}
+async function call(path){
+  const t0=performance.now();
+  try{
+    const r=await fetch(cfg.base+path,{headers:hdrs()});
+    const ms=Math.round(performance.now()-t0);
+    const txt=await r.text();
+    let j=null;try{j=JSON.parse(txt)}catch(_){}
+    return{ok:r.ok,status:r.status,ms,j,txt};
+  }catch(e){return{ok:false,status:0,ms:Math.round(performance.now()-t0),err:e.message}}
+}
+function v(id){return document.getElementById(id).value.trim()}
+const EP={
+  ping:()=>'/v1/ping',
+  catalog:()=>'/v1/catalog',
+  games:()=>'/v1/consoles/'+encodeURIComponent(v('g-slug'))+'/games?page='+encodeURIComponent(v('g-page')||'1'),
+  search:()=>'/v1/search?q='+encodeURIComponent(v('s-q')),
+  game:()=>'/v1/game?url='+encodeURIComponent(v('u-url')),
+  link:()=>'/v1/link?url='+encodeURIComponent(v('l-url'))
+};
+function show(id,res){
+  const el=document.getElementById(id);
+  if(res.err){
+    el.innerHTML='<span class="badge err">เชื่อมต่อไม่ได้</span> <span style="color:var(--dim)">'+esc(res.err)+
+    '</span><div class="hint">เช็คว่า: ① รันเซิร์ฟเวอร์แล้ว (<code>python3 roms_api.py</code>) ② Base URL ถูกตั้งใน Playground ด้านบน ③ key ถูกต้อง</div>';
+    return;
+  }
+  let body=res.j?esc(JSON.stringify(res.j,null,2)):esc(res.txt||'');
+  if(body.length>3000)body=body.slice(0,3000)+'\n… (ตัดให้ดูง่าย — ข้อมูลเต็มอยู่ใน response จริง)';
+  el.innerHTML='<span class="badge '+(res.ok?'ok':'err')+'">HTTP '+res.status+'</span> <span style="color:var(--dim)">'+res.ms+' ms</span><pre>'+body+'</pre>';
+}
+async function tryEp(name){
+  document.getElementById('out-'+name).innerHTML='<span style="color:var(--dim)">⏳ กำลังเรียก '+esc(EP[name]())+' …</span>';
+  show('out-'+name,await call(EP[name]()));
+}
+async function pingStatus(){
+  const el=document.getElementById('st');
+  const r=await call('/v1/ping');
+  if(r.ok&&r.j&&r.j.ok){el.textContent='🟢 API ออนไลน์ · '+cfg.base;el.className='pill on'}
+  else{el.textContent='🔴 ยังไม่เจอ API ที่ '+cfg.base+' — รัน: python3 roms_api.py';el.className='pill off'}
+}
+function saveSettings(){
+  cfg.base=v('cfg-base').replace(/\/+$/,'')||'http://127.0.0.1:8900';
+  cfg.key=v('cfg-key');
+  document.getElementById('cfg-base').value=cfg.base;
+  try{localStorage.setItem(LS,JSON.stringify(cfg))}catch(e){}
+  pingStatus();
+}
+function cp(btn){
+  const pre=btn.parentElement.querySelector('pre');
+  const txt=pre.innerText;
+  const done=()=>{btn.textContent='คัดลอกแล้ว ✓';setTimeout(()=>btn.textContent='คัดลอก',1200)};
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done,()=>fallback(txt,done))}
+  else fallback(txt,done);
+}
+function fallback(txt,done){
+  const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);
+  ta.select();try{document.execCommand('copy');done()}catch(e){}document.body.removeChild(ta);
+}
+function tab(name,btn){
+  document.querySelectorAll('.codepane').forEach(p=>p.style.display='none');
+  document.getElementById('code-'+name).style.display='block';
+  document.querySelectorAll('.tabbtn').forEach(b=>b.classList.remove('act'));
+  btn.classList.add('act');
+}
+pingStatus();
+</script>
+</body>
+</html>

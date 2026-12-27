@@ -526,7 +526,7 @@ Future&lt;void&gt; downloadRom(String gameUrl) async {
   if (r.statusCode != 200) throw Exception('โหลดไฟล์ไม่สำเร็จ ${r.statusCode}');
   final file = File('${Directory.systemTemp.path}/${link['name']}');
   await file.writeAsBytes(r.bodyBytes);
-  print('บันทึกแล้ว: ${link['name']}'
+  print('บันทึกแล้ว: ${link['name']} '
       '(${(r.bodyBytes.length / 1048576).toStringAsFixed(1)} MB)');
 }</pre></div>
     <p class="hint">เพิ่ม <code>http: ^1.2.0</code> ใน pubspec.yaml | ไฟล์ใหญ่ (>50 MB) แนะนำ

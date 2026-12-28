@@ -100,8 +100,8 @@ code{word-break:break-all}
 <body>
 <div class="wrap">
   <h1><span class="fa">🎮</span> ROM Catalog &amp; Downloader</h1>
-  <p class="sub">คลังเกมจาก romsgames.net — เลือกหมวดเครื่อง → เลือกเกม → กดโหลดได้เลย
-  ไฟล์ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป ซึ่งแนบ Referer ให้โดยอัตโนมัติ</p>
+  <p class="sub">คลังเกมจาก romsgames.net และ nswpedia.com (Switch) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
+  ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia ได้ลิงก์ตรงจาก 1fichier</p>
 
   <div class="tabs">
     <button class="tab on" data-t="catalog">📚 คลังเกม (Catalog)</button>
@@ -123,8 +123,14 @@ code{word-break:break-all}
 
     <div id="viewConsoles" class="card">
       <div class="row" style="margin-top:0">
-        <b>เลือกหมวดเครื่องเกม</b>
-        <input id="cfilter" class="inp" placeholder="กรองชื่อเครื่อง เช่น nintendo, sega...">
+        <b>แหล่งเว็บ:</b>
+        <button id="srcRom" class="b-sm">🎮 romsgames.net</button>
+        <button id="srcNsw" class="b-sm">🔀 nswpedia (Switch)</button>
+        <span id="srcHint" style="color:var(--dim);font-size:.82rem"></span>
+      </div>
+      <div class="row">
+        <b>เลือกหมวด</b>
+        <input id="cfilter" class="inp" placeholder="กรองชื่อหมวด เช่น nintendo, rpg, action...">
       </div>
       <div id="chips" class="chips" style="margin-top:10px"></div>
     </div>
@@ -203,13 +209,18 @@ a.download='';document.body.appendChild(a);a.click();a.remove();}
 function gameCard(g){
  const el=document.createElement('div');el.className='game';
  const link=g.link?g.link.url:'';const name=g.link?g.link.name:'';
+ const nswFiles=g.files||[];   // nswpedia: ลิงก์ 1fichier ตรงต่อไฟล์
  el.innerHTML=`<div class="thumbbox">${g.thumb?`<img src="${g.thumb}" alt="" onerror="this.style.visibility='hidden'">`:'<div class="ph">🎮</div>'}</div>
  <div class="info"><div class="t">${esc(g.title||'')}</div>
  <div style="margin:4px 0">${g.console?`<span class="badge">${esc(g.console)}</span>`:''}
  ${g.region?`<span class="badge">ภูมิภาค ${esc(g.region)}</span>`:''}
+ ${g.files?`<span class="badge">nswpedia · ${g.files.length} ไฟล์</span>`:''}
  ${g.link&&g.link.size?`<span class="badge">${fmtSize(g.link.size)}</span>`:''}
  ${g.link&&g.link.source?`<span class="badge">ที่มา ${esc(g.link.source)}</span>`:''}
  ${g.link&&g.link.hits?`<span class="badge">ยอดโหลด ${g.link.hits.toLocaleString()}</span>`:''}</div>
+ ${nswFiles.map((f,i)=>`<div class="link">${esc(f.url)}</div>
+ <div class="btns" style="margin-bottom:6px"><a class="b-dl" href="${esc(f.url)}" target="_blank" rel="noopener">⬇ ${esc(f.name||('ไฟล์ '+(i+1)))}${f.size?` · ${esc(f.size)}`:''}</a>
+ <button class="b-sm" data-copy="${esc(f.url)}">📋 คัดลอกลิงก์</button></div>`).join('')}
  ${link?`<div class="link">${link}</div>`:''}
  <div class="btns">${link?`<a class="b-dl" href="/api/file?u=${encodeURIComponent(g.link.url||'')}&name=${encodeURIComponent(g.link.name||'rom.zip')}">⬇ ดาวน์โหลด</a>
  <button class="b-sm" data-copy="${link}">📋 คัดลอกลิงค์</button>`:''}
@@ -227,13 +238,30 @@ function tab(name){
 }
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.t));
 
+/* ---------- เลือกแหล่งเว็บ (source) ---------- */
+let SRC=localStorage.getItem('src')||'romsgames';
+const srcQ=(ch)=>SRC==='nswpedia'?(ch||'')+'source=nswpedia':'';
+function renderSrc(){
+ $('srcRom').style.borderColor=SRC==='romsgames'?'var(--acc)':'var(--line)';
+ $('srcRom').style.color=SRC==='romsgames'?'var(--acc)':'var(--dim)';
+ $('srcNsw').style.borderColor=SRC==='nswpedia'?'var(--acc)':'var(--line)';
+ $('srcNsw').style.color=SRC==='nswpedia'?'var(--acc)':'var(--dim)';
+ $('srcHint').textContent=SRC==='nswpedia'
+  ?'ไฟล์ Switch โฮสต์บน 1fichier — resolve แล้วได้ลิงก์ตรง กดเปิดแล้วโหลดตามหน้า 1fichier (ฟรี: มีเวลารอ/ทีละไฟล์)'
+  :'ไฟล์ถ่ายทอดผ่าน /api/file (แนบ Referer ให้) — กดโหลดได้เลย';
+}
+function setSrc(s){if(SRC===s)return;SRC=s;localStorage.setItem('src',s);
+ consoles=[];showConsoles();renderSrc();loadCatalog();}
+$('srcRom').onclick=()=>setSrc('romsgames');
+$('srcNsw').onclick=()=>setSrc('nswpedia');
+
 /* ---------- หมวดเครื่องเกม ---------- */
 let consoles=[];
 async function loadCatalog(){
  if(consoles.length){renderChips();return;}
  setStatus('กำลังโหลดหมวดเครื่องเกม...');
  try{
-  const d=await jget('/api/catalog');consoles=d.consoles||[];
+  const d=await jget('/api/catalog'+srcQ('?'));consoles=d.consoles||[];
   renderChips();setStatus(consoles.length?'':'ยังไม่พบหมวดเครื่อง (เว็บต้นทางอาจเปลี่ยนโครงสร้าง)',!consoles.length);
  }catch(e){setStatus('โหลดหมวดไม่สำเร็จ: '+e.message,true);}
 }
@@ -243,8 +271,8 @@ function renderChips(){
  const list=consoles.filter(c=>!f||c.name.toLowerCase().includes(f)||c.slug.includes(f));
  for(const c of list){
   const el=document.createElement('button');el.className='chip';
-  el.innerHTML=`<img src="${c.icon}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
-  <div><div class="cn">${esc(c.name)}</div><div class="cc">${c.count.toLocaleString()} เกม</div></div>`;
+  el.innerHTML=`${c.icon?`<img src="${esc(c.icon)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:'<div class="ph">🎮</div>'}
+  <div><div class="cn">${esc(c.name)}</div><div class="cc">${c.count!=null?c.count.toLocaleString()+' เกม':'Switch'}</div></div>`;
   el.onclick=()=>openConsole(c.slug,c.name);
   box.appendChild(el);
  }
@@ -268,11 +296,11 @@ async function loadGames(){
   let d;
   if(curMode==='search'){
    setStatus(`กำลังค้นหา "${curTitle}" ...`);
-   d=await jget('/api/search?q='+encodeURIComponent(curTitle));
+   d=await jget('/api/search?q='+encodeURIComponent(curTitle)+srcQ('&'));
    $('cTitle').textContent=`ผลค้นหา: "${curTitle}" (${d.games.length} เกม)`;
   }else{
    setStatus('กำลังโหลดรายชื่อเกม...');
-   d=await jget(`/api/games?console=${encodeURIComponent(curSlug)}&page=${curPage}`);
+   d=await jget(`/api/games?console=${encodeURIComponent(curSlug)}&page=${curPage}`+srcQ('&'));
    $('cTitle').textContent=`${curTitle} — หน้า ${d.page}`;
   }
   renderGrid(d.games||[]);
@@ -340,10 +368,10 @@ $('q').addEventListener('keydown',e=>{if(e.key==='Enter')doSearch();});
 async function quickDl(url,title){
  if(busy)return;busy=true;setStatus('กำลังขอลิงค์: '+title+' ...');
  try{
-  const g=await jget('/api/link?url='+encodeURIComponent(url));
+  const g=await jget('/api/link?url='+encodeURIComponent(url)+srcQ('&'));
   results.appendChild(gameCard(g));
-  dlFile(g.link.url,g.link.name);
-  setStatus('เริ่มดาวน์โหลดแล้ว: '+g.link.name);
+  if(g.files){setStatus('ได้ลิงก์แล้ว: '+(g.title||title)+' — กดปุ่มไฟล์ด้านล่างเพื่อเปิดหน้าดาวน์โหลด 1fichier');}
+  else{dlFile(g.link.url,g.link.name);setStatus('เริ่มดาวน์โหลดแล้ว: '+g.link.name);}
  }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
  busy=false;
 }
@@ -356,16 +384,17 @@ async function batch(mode){ // mode: 'dl' | 'link'
  for(const [u,item] of items){
   try{
    setStatus(`กำลังดึงลิงค์ (${++i}/${items.length}): ${item.t}`);
-   const g=await jget('/api/link?url='+encodeURIComponent(u));
+   const g=await jget('/api/link?url='+encodeURIComponent(u)+srcQ('&'));
    results.appendChild(gameCard(g));
-   if(mode==='dl')dlFile(g.link.url,g.link.name);
+   if(mode==='dl'&&!g.files)dlFile(g.link.url,g.link.name);
    ok++;
   }catch(e){fail++;setStatus('ข้ามรายการ (พลาด): '+e.message,true);}
  }
  busy=false;
  if(ok)results.scrollIntoView({behavior:'smooth',block:'start'});
  setStatus(`เสร็จ: ได้ลิงค์ ${ok} เกม`+(fail?` ล้มเหลว ${fail}`:'')+
-  (mode==='dl'?' — ถ้าเบราว์เซอร์ถามเรื่องโหลดหลายไฟล์ ให้กด "อนุญาต"':' ✅'));
+  (SRC==='nswpedia'?' — เกม Switch: กดปุ่มไฟล์บนการ์ดเพื่อเปิดหน้า 1fichier':
+   mode==='dl'?' — ถ้าเบราว์เซอร์ถามเรื่องโหลดหลายไฟล์ ให้กด "อนุญาต"':' ✅'));
 }
 $('dlSel').onclick=()=>batch('dl');
 $('linkSel').onclick=()=>batch('link');
@@ -382,11 +411,17 @@ $('go').onclick=async()=>{
  for(const u of urls){
   try{
    setStatus(`กำลังอ่าน ${u} ...`);
-   const d=await jget('/api/lookup?url='+encodeURIComponent(u));
+   const sq=/nswpedia\.com/i.test(u)?'&source=nswpedia':'';
+   const d=await jget('/api/lookup?url='+encodeURIComponent(u)+sq);
    if(d.mode==='game'){
     setStatus(`กำลังขอลิงค์สำหรับ "${d.title}" ...`);
-    const g=await jget('/api/link?url='+encodeURIComponent(d.url)+'&mediaId='+d.mediaId);
-    results.appendChild(gameCard(g));done++;
+    if(d.source==='nswpedia'){
+     const g=await jget('/api/resolve?source=nswpedia&url='+encodeURIComponent(d.url||u));
+     results.appendChild(gameCard(g));done++;
+    }else{
+     const g=await jget('/api/link?url='+encodeURIComponent(d.url)+'&mediaId='+d.mediaId);
+     results.appendChild(gameCard(g));done++;
+    }
    }else{
     const limit=Math.min(parseInt($('limit').value)||12,30);
     const box=document.createElement('div');box.className='card';
@@ -403,7 +438,7 @@ $('go').onclick=async()=>{
      const chosen=[...list.querySelectorAll('input:checked')].slice(0,limit).map(i=>i.value);
      if(!chosen.length){setStatus('ยังไม่ได้เลือกเกม',true);return;}
      let n=0;for(const gu of chosen){try{setStatus(`กำลังดึงลิงค์ (${++n}/${chosen.length}): ${gu}`);
-      const g=await jget('/api/link?url='+encodeURIComponent(gu));
+      const g=await jget('/api/link?url='+encodeURIComponent(gu)+(/nswpedia\.com/i.test(gu)?'&source=nswpedia':''));
       results.appendChild(gameCard(g));}catch(e){fail++;setStatus('พลาด: '+e.message+' (ข้ามไปรายการถัดไป)',true);}}
      setStatus(`เสร็จ: ได้ลิงค์ ${n-fail} รายการ`+(fail?` ล้มเหลว ${fail}`:''));
     };
@@ -425,6 +460,7 @@ $('go').onclick=async()=>{
 
 /* ---------- เริ่มต้น ---------- */
 tab('catalog');
+renderSrc();
 loadCatalog();
 </script>
 </body>

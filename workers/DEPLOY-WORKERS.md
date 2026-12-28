@@ -16,8 +16,9 @@
 | `site/index.html`, `site/docs.html` | หน้าเว็บที่ Worker เสิร์ฟ (สำเนาของไฟล์ชื่อเดียวกันที่ root) |
 | `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` |
 | `workers/package.json` | script สำหรับ wrangler (dev / deploy) |
-| `workers/src/core.js` | logic กลาง: fetch + regex parse + resolve ลิงก์ (port จาก `api/core.py`) |
-| `workers/src/index.js` | router ทุก endpoint (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
+| `workers/src/core.js` | logic ของ romsgames.net + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
+| `workers/src/sources/nswpedia.js` | adapter แหล่งที่ 2: nswpedia.com (Switch) — listing/search/resolve ลิงก์ 1fichier |
+| `workers/src/index.js` | router ทุก endpoint + dispatch ตาม `?source=` (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
 ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
 
@@ -46,6 +47,26 @@ paths เหมือนเวอร์ชัน Vercel 100% — เปลี่
 
 ทุก endpoint เปิด CORS `*` และ cache ผล 15 นาทีเหมือนต้นฉบับ
 router ยัง normalize path ให้ด้วย: `//api/ping` (จาก base URL ลงท้าย `/`) และ `/api/ping/` ตอบเหมือน `/api/ping`
+
+## แหล่งข้อมูล 2 เว็บ — พารามิเตอร์ `?source=`
+
+ทุก endpoint หลักรองรับ `source` — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง:
+
+| source | เว็บ | หมวด | โหลดไฟล์ยังไง |
+|---|---|---|---|
+| `romsgames` (ค่าเริ่มต้น) | romsgames.net | 105 เครื่อง | ผ่าน `/api/download` (แนบ Referer + Range) |
+| `nswpedia` | nswpedia.com (Switch NSP/XCI) | `all` + genre (action, rpg, …) | **ไม่ผ่านพร็อกซี** — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ |
+
+```bash
+BASE="https://romsgames-api.<account>.workers.dev"
+curl "$BASE/api/catalog?source=nswpedia"
+curl "$BASE/api/games?source=nswpedia&console=rpg&page=2"
+curl "$BASE/api/resolve?source=nswpedia&url=https://nswpedia.com/nintendo-switch-roms/action/rain-world"
+# files[].url = https://1fichier.com/?… (ตัด ?af= affiliate แล้ว) — เปิดโหลดเองตามหน้า 1fichier
+```
+
+ทำไม nswpedia ไม่ผ่าน `/api/download`: ไฟล์ใหญ่ 1-20GB และโฮสต์บน 1fichier ซึ่งต้องผ่านหน้ารอ/เซสชันของมันเอง
+พร็อกซีจึงไม่ช่วย — เรา resolve ให้ถึงลิงก์จริงแล้วจบ (โหมดฟรีของ 1fichier: มีเวลารอ/โหลดทีละไฟล์ตามกติกาผู้ให้บริการ)
 
 ## วิธี deploy — เลือก 1 ใน 3 แบบ
 
@@ -123,6 +144,11 @@ curl "$BASE/api/ping"
 curl "$BASE/api/consoles"
 curl "$BASE/api/games?console=gameboy-advance&page=1"
 curl "$BASE/api/resolve?url=https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/"
+
+# แหล่งที่ 2: nswpedia.com (Nintendo Switch) — ลิงก์ตรงของ 1fichier
+curl "$BASE/api/catalog?source=nswpedia"
+curl "$BASE/api/games?source=nswpedia&console=rpg&page=2"
+curl "$BASE/api/resolve?source=nswpedia&url=https://nswpedia.com/nintendo-switch-roms/action/rain-world"
 
 # โหลดไฟล์จริงผ่าน Worker (แนบ Referer ให้เอง) — รองรับโหลดต่อด้วย Range
 curl -L "$BASE/api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip

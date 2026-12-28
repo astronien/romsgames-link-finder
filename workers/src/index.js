@@ -14,6 +14,7 @@ import {
   BASE, fetchConsoles, fetchPage, fetchSearch, getDownloadLink,
   openFileStream, isRomsUrl, UpstreamHTTPError, InvalidFileLinkError,
 } from "./core.js";
+import * as nsw from "./sources/nswpedia.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -67,12 +68,14 @@ function infoResponse() {
       "GET /api/catalog": "alias ของ /api/consoles",
       "GET /api/link?url={หน้าเกม}": "alias ของ /api/resolve (url เท่านั้น)",
       "GET /api/file?u={ลิงก์ไฟล์}": "alias ของ /api/download",
+      "GET /api/…?source=nswpedia": "ใช้ nswpedia.com (Switch) เป็นแหล่ง — catalog/games/search/lookup/resolve รองรับหมด",
     },
     notes: [
       "ลิงก์ไฟล์มีอายุจำกัดหลายชั่วโมง หมดอายุให้ resolve ใหม่",
       "ไฟล์ต้องโหลดผ่าน /api/download (เว็บต้นทางบังคับ header Referer)",
       "เปิด CORS ทุก endpoint: Access-Control-Allow-Origin: *",
       "บน Workers สตรีมไฟล์ใหญ่ได้ต่อเนื่อง — ไม่มี timeout ตัดกลางทางแบบ serverless",
+      "source=nswpedia: ไฟล์โฮสต์บน 1fichier — resolve คืนลิงก์ตรงต่อไฟล์ (ไม่ผ่าน /api/download) เปิดโหลดเองตามกติกา 1fichier",
     ],
   });
 }
@@ -156,6 +159,71 @@ async function handleResolve(qs, allowSlug) {
   return json({ ...page, link });
 }
 
+// ---------------------------------------------------------------- nswpedia handlers
+async function handleNswGames(qs) {
+  const genre = (qs.get("console") || "all").trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,40}$/.test(genre)) {
+    return json({ error: "console= ต้องเป็น genre หรือ 'all' (ดูรายการจาก /api/catalog?source=nswpedia)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim().toLowerCase();
+  let data;
+  try {
+    data = await nsw.fetchGames({ genre: genre === "all" ? "" : genre, page });
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError && e.status === 404) {
+      return json({ error: `ไม่พบหมวด '${genre}' (HTTP 404)` }, 404);
+    }
+    throw e;
+  }
+  if (q) {
+    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
+    data = { ...data, games, filtered_by: q };
+  }
+  return json(data);
+}
+
+async function handleNswSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=nswpedia&q=pokemon" }, 400);
+  }
+  return json(await nsw.fetchSearch(q));
+}
+
+async function handleNswLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!nsw.isNswUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ nswpedia.com" }, 400);
+  }
+  return json(await nsw.fetchPage(url));
+}
+
+async function handleNswResolve(qs) {
+  const url = (qs.get("url") || "").trim();
+  const slug = (qs.get("slug") || "").trim();
+  const input = url || slug;
+  if (!input) {
+    return json({ error: "ต้องระบุ url= (หน้าเกม/หน้าดาวน์โหลด) หรือ slug= เช่น rain-world-10023" }, 400);
+  }
+  try {
+    return json(await nsw.resolve(input));
+  } catch (e) {
+    // input ไม่ถูกต้อง → 400 | network/upstream → ส่งต่อให้ errorGuard (502)
+    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+function handleNswDownloadNotAllowed() {
+  return json({
+    error: "ไฟล์ของ nswpedia โฮสต์บน 1fichier — ไม่ผ่านพร็อกซีนี้ ให้เปิดลิงก์ตรงจาก "
+      + "/api/resolve?source=nswpedia (โหมดฟรีของ 1fichier มีเวลารอ/โหลดทีละไฟล์ตามกติกาผู้ให้บริการ)",
+  }, 400);
+}
+
 async function handleFile(request, qs) {
   const fileUrl = (qs.get("u") || "").trim();
   const name = (qs.get("name") || "").trim();
@@ -186,6 +254,11 @@ export default {
     // แล้วค่อยตัด trailing slash — ทำให้ //api/ping และ /api/ping/ ตอบเหมือน /api/ping ไม่ติด 404
     let p = pathname.replace(/\/{2,}/g, "/");
     if (p.length > 1) p = p.replace(/\/+$/, "");
+    // เลือกแหล่งข้อมูล: romsgames (ค่าเริ่มต้น) หรือ nswpedia — source อื่นปฏิเสธทันที
+    const source = (searchParams.get("source") || "romsgames").trim().toLowerCase();
+    if (source !== "romsgames" && source !== "nswpedia") {
+      return json({ error: `source '${source}' ไม่รู้จัก — รองรับ: romsgames, nswpedia` }, 400);
+    }
     try {
       switch (p) {
         case "/":
@@ -194,22 +267,30 @@ export default {
         case "/api/info":
           return infoResponse();
         case "/api/ping":
-          return json({ ok: true, app: "rom-catalog", version: "1.0.0", docs: "/docs" });
+          return json({ ok: true, app: "rom-catalog", version: "1.0.0", docs: "/docs",
+            sources: ["romsgames", "nswpedia"] });
         case "/api/consoles":
         case "/api/catalog":
-          return json(await fetchConsoles());
+          return json(source === "nswpedia" ? await nsw.fetchGenres() : await fetchConsoles());
         case "/api/games":
-          return await handleGames(searchParams);
+          return source === "nswpedia"
+            ? await errorGuard(handleNswGames(searchParams), "page")
+            : await handleGames(searchParams);
         case "/api/search":
-          return await errorGuard(handleSearch(searchParams), "search");
+          return await errorGuard(
+            source === "nswpedia" ? handleNswSearch(searchParams) : handleSearch(searchParams), "search");
         case "/api/lookup":
-          return await errorGuard(handleLookup(searchParams), "page");
+          return await errorGuard(
+            source === "nswpedia" ? handleNswLookup(searchParams) : handleLookup(searchParams), "page");
         case "/api/link":
-          return await errorGuard(handleResolve(searchParams, false), "page");
         case "/api/resolve":
-          return await errorGuard(handleResolve(searchParams, true), "page");
+          return await errorGuard(
+            source === "nswpedia"
+              ? handleNswResolve(searchParams)
+              : handleResolve(searchParams, p === "/api/resolve"), "page");
         case "/api/download":
         case "/api/file":
+          if (source === "nswpedia") return handleNswDownloadNotAllowed();
           return await errorGuard(handleFile(request, searchParams), "file");
         default:
           if (p.startsWith("/api/")) {

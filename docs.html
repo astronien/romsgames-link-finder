@@ -79,6 +79,8 @@ li{margin:5px 0}
           <td>ผ่าน <code>/api/download</code> — API แนบ Referer ให้ + รองรับ Range</td></tr>
       <tr><td><code>nswpedia</code></td><td>nswpedia.com (Nintendo Switch NSP/XCI)</td><td><code>all</code> + genre (action, rpg, indie, …)</td>
           <td><b>ไม่ผ่านพร็อกซี</b> — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ ให้เปิดโหลดเอง</td></tr>
+      <tr><td><code>romsfun</code></td><td>romsfun.com (66 เครื่อง: GBA/NES/SNES/PS1/…)</td><td>66 เครื่อง (อ่านจากหน้า /roms/ ของเว็บ)</td>
+          <td>ลิงก์เซ็น CDN (~24 ชม.) ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน <code>/api/download?source=romsfun</code> (สตรีม + Range) ก็ได้</td></tr>
     </table>
     <pre><code>curl ".../api/catalog?source=nswpedia"
 curl ".../api/games?source=nswpedia&amp;console=rpg&amp;page=2"
@@ -93,10 +95,31 @@ curl ".../api/resolve?source=nswpedia&amp;url=https://nswpedia.com/nintendo-swit
     <div class="warn">⚖️ เกม Switch เป็นลิขสิทธิ์เชิงพาณิชย์ทั้งหมด — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
   </div>
 
+  <h3>แหล่งที่ 3 — <code>romsfun</code> (romsfun.com)</h3>
+  <div class="card">
+    <pre><code>curl ".../api/catalog?source=romsfun"
+curl ".../api/games?source=romsfun&amp;console=game-boy-advance&amp;page=2"
+curl ".../api/search?source=romsfun&amp;q=pokemon"
+curl ".../api/resolve?source=romsfun&amp;url=https://romsfun.com/roms/game-boy-advance/zoids-saga.html"
+# → { "mode":"game", "source":"romsfun", "title":"Zoids Saga", "host":"romsfun CDN",
+#     "files":[ { "name":"Zoids Saga (Japan)", "size":"3.86MB", "type":"",
+#                 "host":"statics.romsfun.com", "url":"https://statics.romsfun.com/….zip?e=…&amp;s=…",
+#                 "direct":true }, … ] }</code></pre>
+    <div class="dim">หมายเหตุ: resolve รับทั้ง URL หน้าเกม (<code>/roms/&lt;console&gt;/&lt;game&gt;.html</code>), หน้าดาวน์โหลด
+    (<code>/download/&lt;slug&gt;-&lt;id&gt;</code>) หรือ slug เช่น <code>zoids-saga-34547</code> ·
+    จำกัดจำนวนไฟล์ที่ resolve ด้วย <code>files=1-15</code> (ค่าเริ่มต้น 10) ·
+    กลไกด้านหลัง: ขอ ticket จาก admin-ajax ของเว็บ → รอ ~3 วินาที (เว็บบังคับ) → แลก ticket เป็นลิงก์เซ็น ·
+    ไฟล์ที่ <code>direct:false</code> ต้องเป็นสมาชิกของเว็บต้นทาง ·
+    ค้นหาของเว็บคืน 10 ผลลัพธ์แรกเท่านั้น (ไม่มีแบ่งหน้า) ·
+    romsfun.com อยู่หลัง Cloudflare — ถ้า runtime ที่ deploy โดน challenge (HTTP 403) จะไม่ได้ลิงก์ ตรวจด้วย curl ก่อนใช้จริง</div>
+    <div class="warn">⚖️ ROMs ส่วนใหญ่เป็นลิขสิทธิ์เชิงพาณิชย์ — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
+  </div>
+
   <h2><span class="m">GET</span><code>/api/ping</code></h2>
   <div class="card">
     <pre><code class="base-curl">curl …/api/ping</code></pre>
-    <pre><code>{ "ok": true, "app": "rom-catalog", "version": "1.0.0", "docs": "/docs" }</code></pre>
+    <pre><code>{ "ok": true, "app": "rom-catalog", "version": "1.0.0", "docs": "/docs",
+  "sources": ["romsgames", "nswpedia", "romsfun"] }</code></pre>
   </div>
 
   <h2><span class="m">GET</span><code>/api/consoles</code></h2>

@@ -276,18 +276,22 @@ export async function getDownloadLink(pageUrl, mediaId) {
   return out;
 }
 
-export async function openFileStream(fileUrl, rangeHeader) {
+export async function openFileStream(fileUrl, rangeHeader, opts = {}) {
   // เปิด stream ดาวน์โหลดไฟล์จริง (แนบ Referer ให้เสมอ) — คืน Response (stream ได้)
+  // opts.allowedHosts: โฮสต์ที่อนุญาต (ขึ้นต้น "." = suffix match เช่น ".romsfun.com")
+  // opts.referer: Referer ที่แนบให้ไฟล์ (แหล่งอื่นเช่น romsfun ใช้ Referer ของตัวเอง)
   let host = "";
   try { host = new URL(fileUrl).hostname; } catch { host = ""; }
   const schemeOk = _allowHttp || fileUrl.startsWith("https://");
-  if (!schemeOk || !ALLOWED_FILE_HOSTS.includes(host)) {
+  const allowed = opts.allowedHosts || ALLOWED_FILE_HOSTS;
+  const hostOk = allowed.some((h) => (h.startsWith(".") ? host.endsWith(h) : host === h));
+  if (!schemeOk || !hostOk) {
     throw new InvalidFileLinkError("ลิงก์ไฟล์ไม่ถูกต้อง (อนุญาตเฉพาะโดเมนของเว็บ)");
   }
   await throttle();
   const headers = {
     "User-Agent": UA,
-    "Referer": BASE + "/",   // เซิร์ฟเวอร์ไฟล์บังคับมี Referer
+    "Referer": opts.referer || BASE + "/",   // เซิร์ฟเวอร์ไฟล์บังคับมี Referer
     "Accept": "*/*",
   };
   if (rangeHeader) headers.Range = rangeHeader;

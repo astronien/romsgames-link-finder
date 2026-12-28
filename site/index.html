@@ -100,8 +100,8 @@ code{word-break:break-all}
 <body>
 <div class="wrap">
   <h1><span class="fa">🎮</span> ROM Catalog &amp; Downloader</h1>
-  <p class="sub">คลังเกมจาก romsgames.net และ nswpedia.com (Switch) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
-  ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia ได้ลิงก์ตรงจาก 1fichier</p>
+  <p class="sub">คลังเกมจาก romsgames.net, nswpedia.com (Switch) และ romsfun.com (66 เครื่อง) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
+  ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia/romsfun ได้ลิงก์ตรงต่อไฟล์</p>
 
   <div class="tabs">
     <button class="tab on" data-t="catalog">📚 คลังเกม (Catalog)</button>
@@ -126,6 +126,7 @@ code{word-break:break-all}
         <b>แหล่งเว็บ:</b>
         <button id="srcRom" class="b-sm">🎮 romsgames.net</button>
         <button id="srcNsw" class="b-sm">🔀 nswpedia (Switch)</button>
+        <button id="srcFun" class="b-sm">🕹️ romsfun (66 เครื่อง)</button>
         <span id="srcHint" style="color:var(--dim);font-size:.82rem"></span>
       </div>
       <div class="row">
@@ -209,12 +210,12 @@ a.download='';document.body.appendChild(a);a.click();a.remove();}
 function gameCard(g){
  const el=document.createElement('div');el.className='game';
  const link=g.link?g.link.url:'';const name=g.link?g.link.name:'';
- const nswFiles=g.files||[];   // nswpedia: ลิงก์ 1fichier ตรงต่อไฟล์
+ const nswFiles=g.files||[];   // nswpedia/romsfun: ลิงก์ตรงต่อไฟล์ (1fichier / CDN เซ็น)
  el.innerHTML=`<div class="thumbbox">${g.thumb?`<img src="${g.thumb}" alt="" onerror="this.style.visibility='hidden'">`:'<div class="ph">🎮</div>'}</div>
  <div class="info"><div class="t">${esc(g.title||'')}</div>
  <div style="margin:4px 0">${g.console?`<span class="badge">${esc(g.console)}</span>`:''}
  ${g.region?`<span class="badge">ภูมิภาค ${esc(g.region)}</span>`:''}
- ${g.files?`<span class="badge">nswpedia · ${g.files.length} ไฟล์</span>`:''}
+ ${g.files?`<span class="badge">${esc(g.source||'nswpedia')} · ${g.files.length} ไฟล์</span>`:''}
  ${g.link&&g.link.size?`<span class="badge">${fmtSize(g.link.size)}</span>`:''}
  ${g.link&&g.link.source?`<span class="badge">ที่มา ${esc(g.link.source)}</span>`:''}
  ${g.link&&g.link.hits?`<span class="badge">ยอดโหลด ${g.link.hits.toLocaleString()}</span>`:''}</div>
@@ -240,20 +241,25 @@ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.t));
 
 /* ---------- เลือกแหล่งเว็บ (source) ---------- */
 let SRC=localStorage.getItem('src')||'romsgames';
-const srcQ=(ch)=>SRC==='nswpedia'?(ch||'')+'source=nswpedia':'';
+const srcQ=(ch)=>SRC==='romsgames'?'':(ch||'')+'source='+SRC;
 function renderSrc(){
  $('srcRom').style.borderColor=SRC==='romsgames'?'var(--acc)':'var(--line)';
  $('srcRom').style.color=SRC==='romsgames'?'var(--acc)':'var(--dim)';
  $('srcNsw').style.borderColor=SRC==='nswpedia'?'var(--acc)':'var(--line)';
  $('srcNsw').style.color=SRC==='nswpedia'?'var(--acc)':'var(--dim)';
+ $('srcFun').style.borderColor=SRC==='romsfun'?'var(--acc)':'var(--line)';
+ $('srcFun').style.color=SRC==='romsfun'?'var(--acc)':'var(--dim)';
  $('srcHint').textContent=SRC==='nswpedia'
   ?'ไฟล์ Switch โฮสต์บน 1fichier — resolve แล้วได้ลิงก์ตรง กดเปิดแล้วโหลดตามหน้า 1fichier (ฟรี: มีเวลารอ/ทีละไฟล์)'
+  :SRC==='romsfun'
+  ?'ไฟล์โฮสต์ CDN ของ romsfun (ลิงก์เซ็น ~24 ชม.) — resolve แล้วได้ลิงก์ตรงต่อไฟล์ กดปุ่มไฟล์เพื่อโหลด'
   :'ไฟล์ถ่ายทอดผ่าน /api/file (แนบ Referer ให้) — กดโหลดได้เลย';
 }
 function setSrc(s){if(SRC===s)return;SRC=s;localStorage.setItem('src',s);
  consoles=[];showConsoles();renderSrc();loadCatalog();}
 $('srcRom').onclick=()=>setSrc('romsgames');
 $('srcNsw').onclick=()=>setSrc('nswpedia');
+$('srcFun').onclick=()=>setSrc('romsfun');
 
 /* ---------- หมวดเครื่องเกม ---------- */
 let consoles=[];
@@ -370,7 +376,9 @@ async function quickDl(url,title){
  try{
   const g=await jget('/api/link?url='+encodeURIComponent(url)+srcQ('&'));
   results.appendChild(gameCard(g));
-  if(g.files){setStatus('ได้ลิงก์แล้ว: '+(g.title||title)+' — กดปุ่มไฟล์ด้านล่างเพื่อเปิดหน้าดาวน์โหลด 1fichier');}
+  if(g.files){setStatus('ได้ลิงก์แล้ว: '+(g.title||title)+' — '+(g.source==='romsfun'
+   ?'กดปุ่มไฟล์ด้านล่างเพื่อเปิดลิงก์ CDN ตรง (เซ็น ~24 ชม.)'
+   :'กดปุ่มไฟล์ด้านล่างเพื่อเปิดหน้าดาวน์โหลด 1fichier'));}
   else{dlFile(g.link.url,g.link.name);setStatus('เริ่มดาวน์โหลดแล้ว: '+g.link.name);}
  }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
  busy=false;
@@ -394,12 +402,14 @@ async function batch(mode){ // mode: 'dl' | 'link'
  if(ok)results.scrollIntoView({behavior:'smooth',block:'start'});
  setStatus(`เสร็จ: ได้ลิงค์ ${ok} เกม`+(fail?` ล้มเหลว ${fail}`:'')+
   (SRC==='nswpedia'?' — เกม Switch: กดปุ่มไฟล์บนการ์ดเพื่อเปิดหน้า 1fichier':
+   SRC==='romsfun'?' — กดปุ่มไฟล์บนการ์ดเพื่อเปิดลิงก์ CDN ตรง (เซ็น ~24 ชม.)':
    mode==='dl'?' — ถ้าเบราว์เซอร์ถามเรื่องโหลดหลายไฟล์ ให้กด "อนุญาต"':' ✅'));
 }
 $('dlSel').onclick=()=>batch('dl');
 $('linkSel').onclick=()=>batch('link');
 
 /* ---------- แท็บวาง URL (โฟลว์เดิม) ---------- */
+const srcOf=(u)=>/nswpedia\.com/i.test(u)?'nswpedia':/romsfun\.com/i.test(u)?'romsfun':'';
 const pageUrl=(u,n)=>/[?&]page=\d+/.test(u)
  ?u.replace(/([?&])page=\d+/g,'$1page='+n)
  :u+(u.includes('?')?'&':'?')+'page='+n+'&sort=popularity';
@@ -411,12 +421,12 @@ $('go').onclick=async()=>{
  for(const u of urls){
   try{
    setStatus(`กำลังอ่าน ${u} ...`);
-   const sq=/nswpedia\.com/i.test(u)?'&source=nswpedia':'';
+   const sq=srcOf(u)?'&source='+srcOf(u):'';
    const d=await jget('/api/lookup?url='+encodeURIComponent(u)+sq);
    if(d.mode==='game'){
     setStatus(`กำลังขอลิงค์สำหรับ "${d.title}" ...`);
-    if(d.source==='nswpedia'){
-     const g=await jget('/api/resolve?source=nswpedia&url='+encodeURIComponent(d.url||u));
+    if(d.source==='nswpedia'||d.source==='romsfun'){
+     const g=await jget('/api/resolve?source='+d.source+'&url='+encodeURIComponent(d.url||u));
      results.appendChild(gameCard(g));done++;
     }else{
      const g=await jget('/api/link?url='+encodeURIComponent(d.url)+'&mediaId='+d.mediaId);
@@ -438,7 +448,7 @@ $('go').onclick=async()=>{
      const chosen=[...list.querySelectorAll('input:checked')].slice(0,limit).map(i=>i.value);
      if(!chosen.length){setStatus('ยังไม่ได้เลือกเกม',true);return;}
      let n=0;for(const gu of chosen){try{setStatus(`กำลังดึงลิงค์ (${++n}/${chosen.length}): ${gu}`);
-      const g=await jget('/api/link?url='+encodeURIComponent(gu)+(/nswpedia\.com/i.test(gu)?'&source=nswpedia':''));
+      const gs=srcOf(gu);const g=await jget('/api/link?url='+encodeURIComponent(gu)+(gs?'&source='+gs:''));
       results.appendChild(gameCard(g));}catch(e){fail++;setStatus('พลาด: '+e.message+' (ข้ามไปรายการถัดไป)',true);}}
      setStatus(`เสร็จ: ได้ลิงค์ ${n-fail} รายการ`+(fail?` ล้มเหลว ${fail}`:''));
     };

@@ -70,6 +70,29 @@ li{margin:5px 0}
     <code>/api/lookup?url=</code> = อ่านหน้าเกม/หน้ารวมเฉย ๆ โดยยังไม่ดึงลิงก์</div>
   </div>
 
+  <h2>เลือกแหล่งข้อมูล — พารามิเตอร์ <code>source</code></h2>
+  <p class="sub">ทุก endpoint หลักเพิ่มพารามิเตอร์ <code>source</code> — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง</p>
+  <div class="card">
+    <table>
+      <tr><th>source</th><th>เว็บต้นทาง</th><th>หมวด (consoles)</th><th>การโหลดไฟล์</th></tr>
+      <tr><td><code>romsgames</code> (ค่าเริ่มต้น)</td><td>romsgames.net</td><td>105 เครื่องเกม</td>
+          <td>ผ่าน <code>/api/download</code> — API แนบ Referer ให้ + รองรับ Range</td></tr>
+      <tr><td><code>nswpedia</code></td><td>nswpedia.com (Nintendo Switch NSP/XCI)</td><td><code>all</code> + genre (action, rpg, indie, …)</td>
+          <td><b>ไม่ผ่านพร็อกซี</b> — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ ให้เปิดโหลดเอง</td></tr>
+    </table>
+    <pre><code>curl ".../api/catalog?source=nswpedia"
+curl ".../api/games?source=nswpedia&amp;console=rpg&amp;page=2"
+curl ".../api/search?source=nswpedia&amp;q=zelda"
+curl ".../api/resolve?source=nswpedia&amp;url=https://nswpedia.com/nintendo-switch-roms/action/rain-world"
+# → { "mode":"game", "source":"nswpedia", "title":"Rain World eShop 1.11.7",
+#     "files":[ { "name":"Rain World.nsp", "size":"1.2 GB", "type":"nsp", "host":"1fichier",
+#                 "url":"https://1fichier.com/?…", "direct":true }, … ] }</code></pre>
+    <div class="dim">หมายเหตุ: ลิงก์ที่ได้ตัดพารามิเตอร์ affiliate (?af=) ออกแล้ว · โหมดฟรีของ 1fichier
+    มีเวลารอ/โหลดทีละไฟล์ตามกติกาของผู้ให้บริการ · <code>/api/download?source=nswpedia</code> ตอบ 400
+    เพราะไฟล์ไม่ได้โฮสต์ที่เว็บต้นทางเอง</div>
+    <div class="warn">⚖️ เกม Switch เป็นลิขสิทธิ์เชิงพาณิชย์ทั้งหมด — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
+  </div>
+
   <h2><span class="m">GET</span><code>/api/ping</code></h2>
   <div class="card">
     <pre><code class="base-curl">curl …/api/ping</code></pre>

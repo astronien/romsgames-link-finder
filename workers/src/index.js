@@ -15,6 +15,8 @@ import {
   openFileStream, isRomsUrl, UpstreamHTTPError, InvalidFileLinkError,
 } from "./core.js";
 import * as nsw from "./sources/nswpedia.js";
+import * as rf from "./sources/romsfun.js";
+import * as hh from "./sources/gbdev.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -69,6 +71,8 @@ function infoResponse() {
       "GET /api/link?url={หน้าเกม}": "alias ของ /api/resolve (url เท่านั้น)",
       "GET /api/file?u={ลิงก์ไฟล์}": "alias ของ /api/download",
       "GET /api/…?source=nswpedia": "ใช้ nswpedia.com (Switch) เป็นแหล่ง — catalog/games/search/lookup/resolve รองรับหมด",
+      "GET /api/…?source=romsfun": "ใช้ romsfun.com (66 เครื่อง) เป็นแหล่ง — resolve คืนลิงก์ CDN ตรง + files= จำกัดจำนวนไฟล์ (1-15)",
+      "GET /api/…?source=gbdev": "ใช้ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — console= all|gb|gbc|gba|nes, q= ค้นฝั่งเซิร์ฟเวอร์, ไฟล์โหลดตรงหรือผ่าน /api/download ก็ได้",
     },
     notes: [
       "ลิงก์ไฟล์มีอายุจำกัดหลายชั่วโมง หมดอายุให้ resolve ใหม่",
@@ -76,6 +80,8 @@ function infoResponse() {
       "เปิด CORS ทุก endpoint: Access-Control-Allow-Origin: *",
       "บน Workers สตรีมไฟล์ใหญ่ได้ต่อเนื่อง — ไม่มี timeout ตัดกลางทางแบบ serverless",
       "source=nswpedia: ไฟล์โฮสต์บน 1fichier — resolve คืนลิงก์ตรงต่อไฟล์ (ไม่ผ่าน /api/download) เปิดโหลดเองตามกติกา 1fichier",
+      "source=romsfun: resolve คืนลิงก์เซ็น CDN (~24 ชม.) ต่อไฟล์ — โหลดตรงได้หรือผ่าน /api/download (สตรีม+Range) ก็ได้",
+      "source=gbdev: เนื้อหาเป็นโฮมบริวที่ผู้พัฒนาเผยแพร่ฟรีเอง (ไม่มี ROM เชิงพาณิชย์) ไฟล์บน raw.githubusercontent.com — ไม่บังคับ Referer",
     ],
   });
 }
@@ -224,10 +230,126 @@ function handleNswDownloadNotAllowed() {
   }, 400);
 }
 
-async function handleFile(request, qs) {
+// ---------------------------------------------------------------- romsfun handlers
+async function handleRfGames(qs) {
+  const slug = (qs.get("console") || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,60}$/.test(slug)) {
+    return json({ error: "ต้องระบุ console=slug (ดูรายชื่อจาก /api/consoles?source=romsfun)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim().toLowerCase();
+  let data;
+  try {
+    data = await rf.fetchGames({ console: slug, page });
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError && e.status === 404) {
+      return json({ error: `ไม่พบหมวดเครื่อง '${slug}' (HTTP 404)` }, 404);
+    }
+    throw e;
+  }
+  if (q) {
+    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
+    data = { ...data, games, filtered_by: q };
+  }
+  return json(data);
+}
+
+async function handleRfSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=romsfun&q=pokemon" }, 400);
+  }
+  return json(await rf.fetchSearch(q));
+}
+
+async function handleRfLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!rf.isRomsfunUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ romsfun.com" }, 400);
+  }
+  return json(await rf.fetchPage(url));
+}
+
+async function handleRfResolve(qs) {
+  const url = (qs.get("url") || "").trim();
+  const slug = (qs.get("slug") || "").trim();
+  const input = url || slug;
+  if (!input) {
+    return json({ error: "ต้องระบุ url= (หน้าเกม/หน้าดาวน์โหลด) หรือ slug= เช่น zoids-saga-34547" }, 400);
+  }
+  try {
+    const limit = parseInt((qs.get("files") || "").trim(), 10) || 10;
+    return json(await rf.resolve(input, { limit }));
+  } catch (e) {
+    // input ไม่ถูกต้อง → 400 | network/upstream → ส่งต่อให้ errorGuard (502)
+    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+// ---------------------------------------------------------------- gbdev (Homebrew Hub) handlers
+async function handleHhGames(qs) {
+  const consoleSlug = (qs.get("console") || "all").trim().toLowerCase();
+  if (!/^(all|gb|gbc|gba|nes)$/.test(consoleSlug)) {
+    return json({ error: "console= ต้องเป็น all, gb, gbc, gba หรือ nes (ดูรายชื่อจาก /api/catalog?source=gbdev)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim();
+  return json(await hh.fetchGames({ console: consoleSlug, page, q }));   // q ส่งค้นฝั่งเซิร์ฟเวอร์
+}
+
+async function handleHhSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=gbdev&q=puzzle" }, 400);
+  }
+  return json(await hh.fetchSearch(q));
+}
+
+async function handleHhLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!url) {
+    return json({ error: "ต้องระบุ url= เช่น https://hh.gbdev.io/entry/adjustris หรือใช้ slug= กับ /api/resolve" }, 400);
+  }
+  if (!hh.isHhUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ Homebrew Hub (hh.gbdev.io / hh3.gbdev.io)" }, 400);
+  }
+  try {
+    return json(await hh.fetchPage(url));
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+async function handleHhResolve(qs) {
+  const url = (qs.get("url") || "").trim();
+  const slug = (qs.get("slug") || "").trim();
+  const input = url || slug;
+  if (!input) {
+    return json({ error: "ต้องระบุ url= (หน้าเกม Homebrew Hub) หรือ slug= เช่น adjustris" }, 400);
+  }
+  const limit = parseInt((qs.get("files") || "").trim(), 10) || 10;
+  try {
+    return json(await hh.resolve(input, { limit }));
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError) {
+      if (e.status === 404) return json({ error: `ไม่พบเกม slug '${input}' ใน Homebrew Hub (HTTP 404)` }, 404);
+      throw e;
+    }
+    if (e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+async function handleFile(request, qs, opts = {}) {
   const fileUrl = (qs.get("u") || "").trim();
   const name = (qs.get("name") || "").trim();
-  const upstream = await openFileStream(fileUrl, request.headers.get("Range"));
+  const upstream = await openFileStream(fileUrl, request.headers.get("Range"), opts);
   const headers = { ...CORS };
   for (const k of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]) {
     const v = upstream.headers.get(k);
@@ -254,10 +376,10 @@ export default {
     // แล้วค่อยตัด trailing slash — ทำให้ //api/ping และ /api/ping/ ตอบเหมือน /api/ping ไม่ติด 404
     let p = pathname.replace(/\/{2,}/g, "/");
     if (p.length > 1) p = p.replace(/\/+$/, "");
-    // เลือกแหล่งข้อมูล: romsgames (ค่าเริ่มต้น) หรือ nswpedia — source อื่นปฏิเสธทันที
+    // เลือกแหล่งข้อมูล: romsgames (ค่าเริ่มต้น) หรือ nswpedia / romsfun / gbdev — source อื่นปฏิเสธทันที
     const source = (searchParams.get("source") || "romsgames").trim().toLowerCase();
-    if (source !== "romsgames" && source !== "nswpedia") {
-      return json({ error: `source '${source}' ไม่รู้จัก — รองรับ: romsgames, nswpedia` }, 400);
+    if (source !== "romsgames" && source !== "nswpedia" && source !== "romsfun" && source !== "gbdev") {
+      return json({ error: `source '${source}' ไม่รู้จัก — รองรับ: romsgames, nswpedia, romsfun, gbdev` }, 400);
     }
     try {
       switch (p) {
@@ -268,29 +390,58 @@ export default {
           return infoResponse();
         case "/api/ping":
           return json({ ok: true, app: "rom-catalog", version: "1.0.0", docs: "/docs",
-            sources: ["romsgames", "nswpedia"] });
+            sources: ["romsgames", "nswpedia", "romsfun", "gbdev"] });
         case "/api/consoles":
         case "/api/catalog":
-          return json(source === "nswpedia" ? await nsw.fetchGenres() : await fetchConsoles());
+          return json(source === "nswpedia" ? await nsw.fetchGenres()
+            : source === "romsfun" ? await rf.fetchGenres()
+            : source === "gbdev" ? await hh.fetchGenres()
+            : await fetchConsoles());
         case "/api/games":
           return source === "nswpedia"
             ? await errorGuard(handleNswGames(searchParams), "page")
+            : source === "romsfun"
+            ? await errorGuard(handleRfGames(searchParams), "page")
+            : source === "gbdev"
+            ? await errorGuard(handleHhGames(searchParams), "page")
             : await handleGames(searchParams);
         case "/api/search":
           return await errorGuard(
-            source === "nswpedia" ? handleNswSearch(searchParams) : handleSearch(searchParams), "search");
+            source === "nswpedia" ? handleNswSearch(searchParams)
+            : source === "romsfun" ? handleRfSearch(searchParams)
+            : source === "gbdev" ? handleHhSearch(searchParams)
+            : handleSearch(searchParams), "search");
         case "/api/lookup":
           return await errorGuard(
-            source === "nswpedia" ? handleNswLookup(searchParams) : handleLookup(searchParams), "page");
+            source === "nswpedia" ? handleNswLookup(searchParams)
+            : source === "romsfun" ? handleRfLookup(searchParams)
+            : source === "gbdev" ? handleHhLookup(searchParams)
+            : handleLookup(searchParams), "page");
         case "/api/link":
         case "/api/resolve":
           return await errorGuard(
             source === "nswpedia"
               ? handleNswResolve(searchParams)
-              : handleResolve(searchParams, p === "/api/resolve"), "page");
+            : source === "romsfun"
+              ? handleRfResolve(searchParams)
+            : source === "gbdev"
+              ? handleHhResolve(searchParams)
+            : handleResolve(searchParams, p === "/api/resolve"), "page");
         case "/api/download":
         case "/api/file":
           if (source === "nswpedia") return handleNswDownloadNotAllowed();
+          if (source === "romsfun") {
+            return await errorGuard(handleFile(request, searchParams, {
+              allowedHosts: rf.RF_FILE_HOSTS,
+              referer: rf.RF_BASE + "/",
+            }), "file");
+          }
+          if (source === "gbdev") {
+            return await errorGuard(handleFile(request, searchParams, {
+              allowedHosts: hh.HH_FILE_HOSTS,
+              referer: null,   // GitHub ไม่บังคับ Referer — ไม่ต้องแนบ
+            }), "file");
+          }
           return await errorGuard(handleFile(request, searchParams), "file");
         default:
           if (p.startsWith("/api/")) {

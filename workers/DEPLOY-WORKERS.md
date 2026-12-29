@@ -18,6 +18,8 @@
 | `workers/package.json` | script สำหรับ wrangler (dev / deploy) |
 | `workers/src/core.js` | logic ของ romsgames.net + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
 | `workers/src/sources/nswpedia.js` | adapter แหล่งที่ 2: nswpedia.com (Switch) — listing/search/resolve ลิงก์ 1fichier |
+| `workers/src/sources/romsfun.js` | adapter แหล่งที่ 3: romsfun.com (66 เครื่อง) — listing/search/resolve ลิงก์เซ็น CDN (ticket 2-step) |
+| `workers/src/sources/gbdev.js` | adapter แหล่งที่ 4: Homebrew Hub (gbdev.io) — เนื้อหาโฮมบริวฟรีลิขสิทธิ์ GB/GBC/GBA/NES ไฟล์จาก GitHub raw |
 | `workers/src/index.js` | router ทุก endpoint + dispatch ตาม `?source=` (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
 ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
@@ -48,7 +50,7 @@ paths เหมือนเวอร์ชัน Vercel 100% — เปลี่
 ทุก endpoint เปิด CORS `*` และ cache ผล 15 นาทีเหมือนต้นฉบับ
 router ยัง normalize path ให้ด้วย: `//api/ping` (จาก base URL ลงท้าย `/`) และ `/api/ping/` ตอบเหมือน `/api/ping`
 
-## แหล่งข้อมูล 2 เว็บ — พารามิเตอร์ `?source=`
+## แหล่งข้อมูล 4 แหล่ง — พารามิเตอร์ `?source=`
 
 ทุก endpoint หลักรองรับ `source` — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง:
 
@@ -56,6 +58,8 @@ router ยัง normalize path ให้ด้วย: `//api/ping` (จาก b
 |---|---|---|---|
 | `romsgames` (ค่าเริ่มต้น) | romsgames.net | 105 เครื่อง | ผ่าน `/api/download` (แนบ Referer + Range) |
 | `nswpedia` | nswpedia.com (Switch NSP/XCI) | `all` + genre (action, rpg, …) | **ไม่ผ่านพร็อกซี** — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ |
+| `romsfun` | romsfun.com (GBA/NES/SNES/PS1/…) | 66 เครื่อง (จากหน้า /roms/ ของเว็บ) | ลิงก์เซ็น CDN ~24 ชม. ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน `/api/download?source=romsfun` (สตรีม + Range) |
+| `gbdev` | Homebrew Hub (hh.gbdev.io — โฮมบริวฟรีลิขสิทธิ์) | `all` + platform (gb, gbc, gba, nes) | ไฟล์บน raw.githubusercontent.com — โหลดตรงได้เลย หรือผ่าน `/api/download?source=gbdev` (สตรีม + Range, ไม่ต้องมี Referer) |
 
 ```bash
 BASE="https://romsgames-api.<account>.workers.dev"
@@ -63,10 +67,28 @@ curl "$BASE/api/catalog?source=nswpedia"
 curl "$BASE/api/games?source=nswpedia&console=rpg&page=2"
 curl "$BASE/api/resolve?source=nswpedia&url=https://nswpedia.com/nintendo-switch-roms/action/rain-world"
 # files[].url = https://1fichier.com/?… (ตัด ?af= affiliate แล้ว) — เปิดโหลดเองตามหน้า 1fichier
+
+curl "$BASE/api/catalog?source=romsfun"
+curl "$BASE/api/games?source=romsfun&console=game-boy-advance&page=2"
+curl "$BASE/api/resolve?source=romsfun&url=https://romsfun.com/roms/game-boy-advance/zoids-saga.html"
+# files[].url = https://statics.romsfun.com/….zip?e=…&s=… (เซ็น ~24 ชม.) — เปิดโหลดตรงได้เลย
+# หรือโหลดผ่านพร็อกซีก็ได้: curl -L "$BASE/api/download?source=romsfun&u=<ลิงก์>&name=game.zip"
+
+curl "$BASE/api/catalog?source=gbdev"                     # all=1657, gb=925, gbc=453, gba=254, nes=25 (เลขจริง ณ วันที่ probe)
+curl "$BASE/api/games?source=gbdev&console=gb&page=2"
+curl "$BASE/api/search?source=gbdev&q=puzzle"
+curl "$BASE/api/resolve?source=gbdev&slug=adjustris"
+# files[].url = https://raw.githubusercontent.com/gbdev/database/HEAD/entries/adjustris/adjustris.gb
+# โหลดตรงได้เลย หรือผ่านพร็อกซี: curl -L "$BASE/api/download?source=gbdev&u=<ลิงก์>&name=adjustris.gb"
 ```
 
 ทำไม nswpedia ไม่ผ่าน `/api/download`: ไฟล์ใหญ่ 1-20GB และโฮสต์บน 1fichier ซึ่งต้องผ่านหน้ารอ/เซสชันของมันเอง
 พร็อกซีจึงไม่ช่วย — เรา resolve ให้ถึงลิงก์จริงแล้วจบ (โหมดฟรีของ 1fichier: มีเวลารอ/โหลดทีละไฟล์ตามกติกาผู้ให้บริการ)
+
+romsfun ทำงานยังไง: หน้าเกมมีปุ่มชี้ `/download/<slug>-<id>` → ตาราง "Normal download links" ต่อไฟล์ →
+ขอ ticket จาก admin-ajax (ใช้ Referer เป็นตัวระบุไฟล์, ไม่ใช้ cookie) → รอ ~3 วินาที (เว็บบังคับ) →
+แลก ticket เป็น `download_url` ลิงก์เซ็นจาก CDN (statics.romsfun.com / sto.romsfast.com) อายุ ~24 ชม.
+ไฟล์ที่ `direct:false` = ต้องเป็นสมาชิกของเว็บต้นทาง (ระบุเหตุผลในช่อง reason)
 
 ## วิธี deploy — เลือก 1 ใน 3 แบบ
 
@@ -150,6 +172,20 @@ curl "$BASE/api/catalog?source=nswpedia"
 curl "$BASE/api/games?source=nswpedia&console=rpg&page=2"
 curl "$BASE/api/resolve?source=nswpedia&url=https://nswpedia.com/nintendo-switch-roms/action/rain-world"
 
+# แหล่งที่ 3: romsfun.com (66 เครื่อง) — ลิงก์เซ็น CDN (~24 ชม.)
+curl "$BASE/api/catalog?source=romsfun"
+curl "$BASE/api/games?source=romsfun&console=game-boy-advance&page=2"
+curl "$BASE/api/resolve?source=romsfun&url=https://romsfun.com/roms/game-boy-advance/zoids-saga.html"
+# โหลดผ่านพร็อกซีได้ (สตรีม + Range):
+curl -L -H "Range: bytes=0-999999" "$BASE/api/download?source=romsfun&u=<ลิงก์เซ็น>" -o part1.bin
+
+# แหล่งที่ 4: gbdev (Homebrew Hub — เนื้อหาโฮมบริวฟรีลิขสิทธิ์)
+curl "$BASE/api/catalog?source=gbdev"
+curl "$BASE/api/games?source=gbdev&console=gbc&page=1"
+curl "$BASE/api/resolve?source=gbdev&slug=adjustris"
+# โหลดตรงได้เลย หรือผ่านพร็อกซี:
+curl -L -H "Range: bytes=0-999999" "$BASE/api/download?source=gbdev&u=<ลิงก์ raw.githubusercontent>" -o part1.bin
+
 # โหลดไฟล์จริงผ่าน Worker (แนบ Referer ให้เอง) — รองรับโหลดต่อด้วย Range
 curl -L "$BASE/api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip
 curl -L -H "Range: bytes=0-999999" "$BASE/api/download?u=<ลิงก์ไฟล์>" -o part1.bin
@@ -171,7 +207,11 @@ curl -L -H "Range: bytes=0-999999" "$BASE/api/download?u=<ลิงก์ไฟ�
 1. **IP ศูนย์ข้อมูลอาจโดนเว็บต้นทาง block** — Cloudflare เป็น IP datacenter เหมือน Vercel
    ถ้าต้นทาง block ตาม subnet ทุก endpoint จะเจอ 502 พร้อมข้อความ "ติดต่อเว็บต้นทางไม่สำเร็จ"
    ทางแก้: ใช้ `roms_app.py` (โหมด standalone ในเครื่อง) เป็น fallback เสมอ
-2. **ลิงก์ไฟล์จริงมีอายุไม่กี่ชั่วโมง** — หมดอายุ `/api/download` จะตอบ 502
+2. **romsfun.com อยู่หลัง Cloudflare bot management** — การยิงจาก runtime ที่มี TLS fingerprint ต่างจากเบราว์เซอร์
+   อาจโดน "Just a moment..." challenge (HTTP 403) — adapter จะคืนข้อความบอกชัดว่าโดน challenge
+   ทดสอบก่อนใช้จริง: `curl -s "https://romsfun.com/roms/" -A "Mozilla/5.0"` ต้องได้ 200
+   ถ้า Worker โดน 403 ให้ลองเปลี่ยนจุด deploy / ใช้โหมด standalone `roms_app.py` แทน
+3. **ลิงก์ไฟล์จริงมีอายุไม่กี่ชั่วโมง** (romsfun: ~24 ชม.) — หมดอายุ `/api/download` จะตอบ 502
    "ลิงก์อาจหมดอายุ ให้ /api/resolve ใหม่" ให้เรียก resolve ซ้ำเสมอก่อนโหลด
 3. CPU 10ms/คำขอ (ฟรี) — เพราะเราเป่าข้อมูลผ่านแบบ stream ไม่แตะไบต์ทั้งหมด
    จึงปกติไม่มีปัญหา แต่อย่าไปเพิ่ม logic parse ไฟล์ระหว่างสตรีม

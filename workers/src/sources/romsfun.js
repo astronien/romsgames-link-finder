@@ -76,9 +76,9 @@ const RE_CONSOLE_CARD =
   /<a\s+href=["'](?:https?:\/\/romsfun\.com)?\/roms\/([a-z0-9-]+)\/["'][^>]*>([\s\S]{0,2600}?)<\/a>/gi;
 const RE_IMG_SRC = /<img[^>]+src="([^"]+)"/;
 const RE_TITLE_ATTR = /\stitle="([^"]+)"/;
-const RE_TYPE_TIP = /data-tip="Type:\s*([^\u2014]+?)(?:\s*[\u2014-]\s*all consoles)?\s*"/;
+const RE_TYPE_TIP = /data-tip="Type:\s*([^"—]+?)(?:\s*[—-]\s*all consoles)?\s*"/;
 const RE_PAGE_LINKS = /\/roms\/[a-z0-9-]+\/page\/(\d+)/g;
-const RE_DL_LINK = /<a\s[^>]*?href=["'](?:https?:\/\/romsfun\.com)?\/download\/([a-z0-9-]+-\d+)\/["']/i;
+const RE_DL_LINK = /<a\s[^>]*?href=["'](?:https?:\/\/romsfun\.com)?\/download\/([a-z0-9-]+-\d+)\/?["']/i;
 const RE_DL_ROW =
   /<a\s[^>]*?href=["'](?:https?:\/\/romsfun\.com)?\/download\/([a-z0-9-]+-\d+)\/(\d+)["'][^>]*>([\s\S]{0,600}?)<\/a>\s*<\/td>\s*<td[^>]*>\s*([\s\S]{0,200}?)\s*<\/td>\s*<td[^>]*>\s*([\s\S]{0,200}?)\s*<\/td>/gi;
 const RE_OG_TITLE = /property="og:title" content="([^"]+)"/i;

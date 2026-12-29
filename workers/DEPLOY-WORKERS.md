@@ -19,6 +19,7 @@
 | `workers/src/core.js` | logic ของ romsgames.net + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
 | `workers/src/sources/nswpedia.js` | adapter แหล่งที่ 2: nswpedia.com (Switch) — listing/search/resolve ลิงก์ 1fichier |
 | `workers/src/sources/romsfun.js` | adapter แหล่งที่ 3: romsfun.com (66 เครื่อง) — listing/search/resolve ลิงก์เซ็น CDN (ticket 2-step) |
+| `workers/src/sources/gbdev.js` | adapter แหล่งที่ 4: Homebrew Hub (gbdev.io) — เนื้อหาโฮมบริวฟรีลิขสิทธิ์ GB/GBC/GBA/NES ไฟล์จาก GitHub raw |
 | `workers/src/index.js` | router ทุก endpoint + dispatch ตาม `?source=` (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
 ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
@@ -49,7 +50,7 @@ paths เหมือนเวอร์ชัน Vercel 100% — เปลี่
 ทุก endpoint เปิด CORS `*` และ cache ผล 15 นาทีเหมือนต้นฉบับ
 router ยัง normalize path ให้ด้วย: `//api/ping` (จาก base URL ลงท้าย `/`) และ `/api/ping/` ตอบเหมือน `/api/ping`
 
-## แหล่งข้อมูล 3 เว็บ — พารามิเตอร์ `?source=`
+## แหล่งข้อมูล 4 แหล่ง — พารามิเตอร์ `?source=`
 
 ทุก endpoint หลักรองรับ `source` — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง:
 
@@ -58,6 +59,7 @@ router ยัง normalize path ให้ด้วย: `//api/ping` (จาก b
 | `romsgames` (ค่าเริ่มต้น) | romsgames.net | 105 เครื่อง | ผ่าน `/api/download` (แนบ Referer + Range) |
 | `nswpedia` | nswpedia.com (Switch NSP/XCI) | `all` + genre (action, rpg, …) | **ไม่ผ่านพร็อกซี** — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ |
 | `romsfun` | romsfun.com (GBA/NES/SNES/PS1/…) | 66 เครื่อง (จากหน้า /roms/ ของเว็บ) | ลิงก์เซ็น CDN ~24 ชม. ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน `/api/download?source=romsfun` (สตรีม + Range) |
+| `gbdev` | Homebrew Hub (hh.gbdev.io — โฮมบริวฟรีลิขสิทธิ์) | `all` + platform (gb, gbc, gba, nes) | ไฟล์บน raw.githubusercontent.com — โหลดตรงได้เลย หรือผ่าน `/api/download?source=gbdev` (สตรีม + Range, ไม่ต้องมี Referer) |
 
 ```bash
 BASE="https://romsgames-api.<account>.workers.dev"
@@ -71,6 +73,13 @@ curl "$BASE/api/games?source=romsfun&console=game-boy-advance&page=2"
 curl "$BASE/api/resolve?source=romsfun&url=https://romsfun.com/roms/game-boy-advance/zoids-saga.html"
 # files[].url = https://statics.romsfun.com/….zip?e=…&s=… (เซ็น ~24 ชม.) — เปิดโหลดตรงได้เลย
 # หรือโหลดผ่านพร็อกซีก็ได้: curl -L "$BASE/api/download?source=romsfun&u=<ลิงก์>&name=game.zip"
+
+curl "$BASE/api/catalog?source=gbdev"                     # all=1657, gb=925, gbc=453, gba=254, nes=25 (เลขจริง ณ วันที่ probe)
+curl "$BASE/api/games?source=gbdev&console=gb&page=2"
+curl "$BASE/api/search?source=gbdev&q=puzzle"
+curl "$BASE/api/resolve?source=gbdev&slug=adjustris"
+# files[].url = https://raw.githubusercontent.com/gbdev/database/HEAD/entries/adjustris/adjustris.gb
+# โหลดตรงได้เลย หรือผ่านพร็อกซี: curl -L "$BASE/api/download?source=gbdev&u=<ลิงก์>&name=adjustris.gb"
 ```
 
 ทำไม nswpedia ไม่ผ่าน `/api/download`: ไฟล์ใหญ่ 1-20GB และโฮสต์บน 1fichier ซึ่งต้องผ่านหน้ารอ/เซสชันของมันเอง
@@ -169,6 +178,13 @@ curl "$BASE/api/games?source=romsfun&console=game-boy-advance&page=2"
 curl "$BASE/api/resolve?source=romsfun&url=https://romsfun.com/roms/game-boy-advance/zoids-saga.html"
 # โหลดผ่านพร็อกซีได้ (สตรีม + Range):
 curl -L -H "Range: bytes=0-999999" "$BASE/api/download?source=romsfun&u=<ลิงก์เซ็น>" -o part1.bin
+
+# แหล่งที่ 4: gbdev (Homebrew Hub — เนื้อหาโฮมบริวฟรีลิขสิทธิ์)
+curl "$BASE/api/catalog?source=gbdev"
+curl "$BASE/api/games?source=gbdev&console=gbc&page=1"
+curl "$BASE/api/resolve?source=gbdev&slug=adjustris"
+# โหลดตรงได้เลย หรือผ่านพร็อกซี:
+curl -L -H "Range: bytes=0-999999" "$BASE/api/download?source=gbdev&u=<ลิงก์ raw.githubusercontent>" -o part1.bin
 
 # โหลดไฟล์จริงผ่าน Worker (แนบ Referer ให้เอง) — รองรับโหลดต่อด้วย Range
 curl -L "$BASE/api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip

@@ -231,7 +231,7 @@ function gameCard(g){
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(!b)return;
  navigator.clipboard.writeText(b.dataset.copy).then(()=>{b.textContent='✅ คัดลอกแล้ว';
- setTimeout(()=>b.textContent='📋 คัดลอกลิงค์',1500);});});
+ setTimeout(()=>b.textContent='📋 คัดลอกลิงก์',1500);});});
 
 /* ---------- แท็บ ---------- */
 function tab(name){

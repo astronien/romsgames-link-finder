@@ -100,8 +100,8 @@ code{word-break:break-all}
 <body>
 <div class="wrap">
   <h1><span class="fa">🎮</span> ROM Catalog &amp; Downloader</h1>
-  <p class="sub">คลังเกมจาก romsgames.net, nswpedia.com (Switch) และ romsfun.com (66 เครื่อง) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
-  ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia/romsfun ได้ลิงก์ตรงต่อไฟล์</p>
+  <p class="sub">คลังเกมจาก romsgames.net, nswpedia.com (Switch), romsfun.com (66 เครื่อง) และ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
+  ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia/romsfun/gbdev ได้ลิงก์ตรงต่อไฟล์</p>
 
   <div class="tabs">
     <button class="tab on" data-t="catalog">📚 คลังเกม (Catalog)</button>
@@ -127,6 +127,7 @@ code{word-break:break-all}
         <button id="srcRom" class="b-sm">🎮 romsgames.net</button>
         <button id="srcNsw" class="b-sm">🔀 nswpedia (Switch)</button>
         <button id="srcFun" class="b-sm">🕹️ romsfun (66 เครื่อง)</button>
+        <button id="srcHh" class="b-sm">🐣 Homebrew Hub (ฟรี)</button>
         <span id="srcHint" style="color:var(--dim);font-size:.82rem"></span>
       </div>
       <div class="row">
@@ -203,7 +204,7 @@ while(n>=1024&&i<3){n/=1024;i++}return n.toFixed(n<10&&i>0?1:0)+' '+u[i];}
 async function jget(path){const r=await fetch(path);if(!r.ok){let m='';try{m=(await r.json()).error||''}catch(e){}
 throw new Error(m||('HTTP '+r.status));}return r.json();}
 function dlFile(url,name){const a=document.createElement('a');
-a.href='/api/file?u='+encodeURIComponent(url)+'&name='+encodeURIComponent(name||'rom.zip');
+a.href='/api/file?u='+encodeURIComponent(url)+'&name='+encodeURIComponent(name||'rom.zip')+srcQ('&');
 a.download='';document.body.appendChild(a);a.click();a.remove();}
 
 /* ---------- การ์ดผลลัพธ์ ---------- */
@@ -249,10 +250,14 @@ function renderSrc(){
  $('srcNsw').style.color=SRC==='nswpedia'?'var(--acc)':'var(--dim)';
  $('srcFun').style.borderColor=SRC==='romsfun'?'var(--acc)':'var(--line)';
  $('srcFun').style.color=SRC==='romsfun'?'var(--acc)':'var(--dim)';
+ $('srcHh').style.borderColor=SRC==='gbdev'?'var(--acc)':'var(--line)';
+ $('srcHh').style.color=SRC==='gbdev'?'var(--acc)':'var(--dim)';
  $('srcHint').textContent=SRC==='nswpedia'
   ?'ไฟล์ Switch โฮสต์บน 1fichier — resolve แล้วได้ลิงก์ตรง กดเปิดแล้วโหลดตามหน้า 1fichier (ฟรี: มีเวลารอ/ทีละไฟล์)'
   :SRC==='romsfun'
   ?'ไฟล์โฮสต์ CDN ของ romsfun (ลิงก์เซ็น ~24 ชม.) — resolve แล้วได้ลิงก์ตรงต่อไฟล์ กดปุ่มไฟล์เพื่อโหลด'
+  :SRC==='gbdev'
+  ?'โฮมบริวที่ผู้พัฒนาเผยแพร่ฟรีเอง (GB/GBC/GBA/NES) — ไฟล์บน GitHub โหลดตรงได้เลย หรือผ่านเซิร์ฟเวอร์แอปก็ได้'
   :'ไฟล์ถ่ายทอดผ่าน /api/file (แนบ Referer ให้) — กดโหลดได้เลย';
 }
 function setSrc(s){if(SRC===s)return;SRC=s;localStorage.setItem('src',s);
@@ -260,6 +265,7 @@ function setSrc(s){if(SRC===s)return;SRC=s;localStorage.setItem('src',s);
 $('srcRom').onclick=()=>setSrc('romsgames');
 $('srcNsw').onclick=()=>setSrc('nswpedia');
 $('srcFun').onclick=()=>setSrc('romsfun');
+$('srcHh').onclick=()=>setSrc('gbdev');
 
 /* ---------- หมวดเครื่องเกม ---------- */
 let consoles=[];
@@ -378,6 +384,8 @@ async function quickDl(url,title){
   results.appendChild(gameCard(g));
   if(g.files){setStatus('ได้ลิงก์แล้ว: '+(g.title||title)+' — '+(g.source==='romsfun'
    ?'กดปุ่มไฟล์ด้านล่างเพื่อเปิดลิงก์ CDN ตรง (เซ็น ~24 ชม.)'
+   :g.source==='gbdev'
+   ?'กดปุ่มไฟล์ด้านล่างเพื่อโหลดจาก GitHub (โฮมบริวเผยแพร่ฟรี)'
    :'กดปุ่มไฟล์ด้านล่างเพื่อเปิดหน้าดาวน์โหลด 1fichier'));}
   else{dlFile(g.link.url,g.link.name);setStatus('เริ่มดาวน์โหลดแล้ว: '+g.link.name);}
  }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
@@ -403,13 +411,17 @@ async function batch(mode){ // mode: 'dl' | 'link'
  setStatus(`เสร็จ: ได้ลิงค์ ${ok} เกม`+(fail?` ล้มเหลว ${fail}`:'')+
   (SRC==='nswpedia'?' — เกม Switch: กดปุ่มไฟล์บนการ์ดเพื่อเปิดหน้า 1fichier':
    SRC==='romsfun'?' — กดปุ่มไฟล์บนการ์ดเพื่อเปิดลิงก์ CDN ตรง (เซ็น ~24 ชม.)':
+   SRC==='gbdev'?' — กดปุ่มไฟล์บนการ์ดเพื่อโหลดจาก GitHub (โฮมบริวฟรี)':
    mode==='dl'?' — ถ้าเบราว์เซอร์ถามเรื่องโหลดหลายไฟล์ ให้กด "อนุญาต"':' ✅'));
 }
 $('dlSel').onclick=()=>batch('dl');
 $('linkSel').onclick=()=>batch('link');
 
 /* ---------- แท็บวาง URL (โฟลว์เดิม) ---------- */
-const srcOf=(u)=>/nswpedia\.com/i.test(u)?'nswpedia':/romsfun\.com/i.test(u)?'romsfun':'';
+const srcOf=(u)=>/gbdev\.io/i.test(u)
+ ||/^https?:\/\/[^/]*githubusercontent\.com\/[^/]+\/[^/]+\/HEAD\/entries\//i.test(u)
+ ||/^https?:\/\/github\.com\/(gbdev|gbadev-org|nesdev-org)\/[^/]+\/(?:tree|blob)\/[^/]+\/entries\//i.test(u)?'gbdev'
+ :/nswpedia\.com/i.test(u)?'nswpedia':/romsfun\.com/i.test(u)?'romsfun':'';
 const pageUrl=(u,n)=>/[?&]page=\d+/.test(u)
  ?u.replace(/([?&])page=\d+/g,'$1page='+n)
  :u+(u.includes('?')?'&':'?')+'page='+n+'&sort=popularity';
@@ -425,7 +437,7 @@ $('go').onclick=async()=>{
    const d=await jget('/api/lookup?url='+encodeURIComponent(u)+sq);
    if(d.mode==='game'){
     setStatus(`กำลังขอลิงค์สำหรับ "${d.title}" ...`);
-    if(d.source==='nswpedia'||d.source==='romsfun'){
+    if(d.source==='nswpedia'||d.source==='romsfun'||d.source==='gbdev'){
      const g=await jget('/api/resolve?source='+d.source+'&url='+encodeURIComponent(d.url||u));
      results.appendChild(gameCard(g));done++;
     }else{

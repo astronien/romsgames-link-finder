@@ -81,6 +81,8 @@ li{margin:5px 0}
           <td><b>ไม่ผ่านพร็อกซี</b> — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ ให้เปิดโหลดเอง</td></tr>
       <tr><td><code>romsfun</code></td><td>romsfun.com (66 เครื่อง: GBA/NES/SNES/PS1/…)</td><td>66 เครื่อง (อ่านจากหน้า /roms/ ของเว็บ)</td>
           <td>ลิงก์เซ็น CDN (~24 ชม.) ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน <code>/api/download?source=romsfun</code> (สตรีม + Range) ก็ได้</td></tr>
+      <tr><td><code>gbdev</code></td><td>Homebrew Hub (hh.gbdev.io — โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี)</td><td><code>all</code> + platform (gb, gbc, gba, nes)</td>
+          <td>ไฟล์บน raw.githubusercontent.com — โหลดตรงได้เลย หรือผ่าน <code>/api/download?source=gbdev</code> (สตรีม + Range, ไม่ต้องมี Referer)</td></tr>
     </table>
     <pre><code>curl ".../api/catalog?source=nswpedia"
 curl ".../api/games?source=nswpedia&amp;console=rpg&amp;page=2"
@@ -115,11 +117,27 @@ curl ".../api/resolve?source=romsfun&amp;url=https://romsfun.com/roms/game-boy-a
     <div class="warn">⚖️ ROMs ส่วนใหญ่เป็นลิขสิทธิ์เชิงพาณิชย์ — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
   </div>
 
-  <h2><span class="m">GET</span><code>/api/ping</code></h2>
+  <h3>แหล่งที่ 4 — <code>gbdev</code> (Homebrew Hub — เนื้อหาฟรีลิขสิทธิ์)</h3>
+  <div class="card">
+    <pre><code>curl ".../api/catalog?source=gbdev"
+curl ".../api/games?source=gbdev&amp;console=gb&amp;page=2"
+curl ".../api/search?source=gbdev&amp;q=puzzle"
+curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
+# → { "mode":"game", "source":"gbdev", "title":"adjustris", "developer":"Dave VanEe",
+#     "platform":"GB", "typetag":"game", "tags":["Open Source"],
+#     "files":[ { "name":"adjustris.gb", "size":32768, "type":"gb", "host":"github",
+#                 "url":"https://raw.githubusercontent.com/gbdev/database/HEAD/entries/adjustris/adjustris.gb",
+#                 "direct":true, "playable":true, "default":true }, … ] }</code></pre>
+    <div class="dim">หมายเหตุ: metadata มาจาก JSON API ของ Homebrew Hub (hh3.gbdev.io/api) · ตัวเกมเป็นโฮมบริว/เดโม/hackrom
+    ที่ผู้พัฒนาเผยแพร่เอง ไฟล์ ROM อยู่ใน GitHub repo ของโปรเจกต์ (gbdev/database, gbadev-org/games, nesdev-org/homebrew-db)
+    · resolve รับทั้ง slug, URL ของ hh.gbdev.io/hh3.gbdev.io และ URL ใน repo GitHub · ขนาดไฟล์ดึงจาก HEAD ของ GitHub
+    · เกมที่เจ้าของปิดดาวน์โหลด (use-requirements.disable-downloads) จะคืน files ว่างพร้อมหมายเหตุ</div>
+    <div class="note">⚖️ แหล่งนี้เป็นเนื้อหาที่ผู้พัฒนาเผยแพร่ฟรีเอง (ไม่มี ROM เกมเชิงพาณิชย์) — แต่ละเกมมี license ของตัวเอง ดูที่ field <code>license</code>/<code>repository</code></div>
+  </div>
   <div class="card">
     <pre><code class="base-curl">curl …/api/ping</code></pre>
     <pre><code>{ "ok": true, "app": "rom-catalog", "version": "1.0.0", "docs": "/docs",
-  "sources": ["romsgames", "nswpedia", "romsfun"] }</code></pre>
+  "sources": ["romsgames", "nswpedia", "romsfun", "gbdev"] }</code></pre>
   </div>
 
   <h2><span class="m">GET</span><code>/api/consoles</code></h2>

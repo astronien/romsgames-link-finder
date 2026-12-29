@@ -291,9 +291,11 @@ export async function openFileStream(fileUrl, rangeHeader, opts = {}) {
   await throttle();
   const headers = {
     "User-Agent": UA,
-    "Referer": opts.referer || BASE + "/",   // เซิร์ฟเวอร์ไฟล์บังคับมี Referer
     "Accept": "*/*",
   };
+  // Referer: แหล่งที่ไม่บังคับ (เช่น gbdev → GitHub) ส่ง referer: null เพื่อเว้น header นี้
+  const referer = "referer" in opts ? opts.referer : BASE + "/";
+  if (referer) headers.Referer = referer;
   if (rangeHeader) headers.Range = rangeHeader;
   const resp = await fetch(fileUrl, { headers, redirect: "follow" });
   if (!resp.ok) throw new UpstreamHTTPError(resp.status, fileUrl);

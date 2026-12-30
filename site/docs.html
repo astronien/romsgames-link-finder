@@ -62,7 +62,8 @@ li{margin:5px 0}
       <tr><td><code>GET /api/consoles</code></td><td>รายชื่อหมวดเครื่องเกมทั้งหมด + จำนวนเกม</td><td>—</td></tr>
       <tr><td><code>GET /api/games</code></td><td>รายการเกมของหมวดหนึ่ง (แบ่งหน้า + กรองชื่อได้)</td><td><code>console</code> (บังคับ), <code>page</code>, <code>q</code></td></tr>
       <tr><td><code>GET /api/search</code></td><td>ค้นหาเกมทั้งเว็บ</td><td><code>q</code> (บังคับ)</td></tr>
-      <tr><td><code>GET /api/resolve</code></td><td>ดึงลิงก์ดาวน์โหลดจริงของเกมหนึ่งเกม</td><td><code>url</code> หรือ <code>slug</code>, <code>mediaId</code> (เลือกได้)</td></tr>
+      <tr><td><code>GET /api/resolve</code></td><td>ดึงลิงก์ดาวน์โหลดพร้อมใช้ของเกมหนึ่งเกม (กดโหลดได้เลย)</td><td><code>url</code> หรือ <code>slug</code>, <code>mediaId</code> (เลือกได้)</td></tr>
+      <tr><td><code>GET /api/dl/{รหัส}</code></td><td>ดาวน์โหลดจากลิงก์ที่ /api/resolve สร้างให้ (แนบ header ให้อัตโนมัติ)</td><td><code>รหัส</code> (ค่า <code>link.download_url</code>)</td></tr>
       <tr><td><code>GET /api/download</code></td><td>พร็อกซีดาวน์โหลดไฟล์ (แนบ Referer ให้)</td><td><code>u</code> (บังคับ), <code>name</code></td></tr>
       <tr><td><code>GET /api/info</code></td><td>รายการ endpoints ทั้งหมดแบบ JSON</td><td>—</td></tr>
     </table>
@@ -79,7 +80,7 @@ li{margin:5px 0}
     <table>
       <tr><th>source</th><th>เว็บต้นทาง</th><th>หมวด (consoles)</th><th>การโหลดไฟล์</th></tr>
       <tr data-src="romsgames"><td><code>romsgames</code> (ค่าเริ่มต้น)</td><td>แหล่งภายใน (ไม่เปิดเผยโดเมน)</td><td>105 เครื่องเกม</td>
-          <td>ผ่าน <code>/api/download</code> — API แนบ Referer ให้ + รองรับ Range</td></tr>
+          <td>resolve คืน <code>link.download_url</code> พร้อมใช้ — กดโหลดได้เลย (ระบบแนบ header ให้ + รองรับ Range)</td></tr>
       <tr data-src="nswpedia"><td><code>nswpedia</code></td><td>nswpedia.com (Nintendo Switch NSP/XCI)</td><td><code>all</code> + genre (action, rpg, indie, …)</td>
           <td><b>ไม่ผ่านพร็อกซี</b> — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ ให้เปิดโหลดเอง</td></tr>
       <tr data-src="romsfun"><td><code>romsfun</code></td><td>romsfun.com (66 เครื่อง: GBA/NES/SNES/PS1/…)</td><td>66 เครื่อง (อ่านจากหน้า /roms/ ของเว็บ)</td>
@@ -140,7 +141,7 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
 
   <div class="card">
     <pre><code class="base-curl">curl …/api/ping</code></pre>
-    <pre><code>{ "ok": true, "app": "rom-catalog", "version": "1.0.0", "docs": "/docs",
+    <pre><code>{ "ok": true, "app": "rom-catalog", "version": "1.2.0", "docs": "/docs",
   "sources": ["romsgames", "nswpedia", "romsfun", "gbdev"] }</code></pre>
   </div>
 
@@ -151,7 +152,7 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
     <pre><code>{
   "mode": "catalog",
   "consoles": [
-    { "slug": "nintendo-ds", "url": "https://…/roms/nintendo-ds/",
+    { "slug": "nintendo-ds", "url": "/roms/nintendo-ds/",
       "name": "Nintendo DS", "count": 6195, "icon": "https://…png" },
     { "slug": "gameboy-advance", "name": "Gameboy Advance", "count": 2304, … },
     … รวม 105 หมวด
@@ -169,10 +170,10 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
     <pre><code class="curl-games">curl "…/api/games?console=gameboy-advance&amp;page=1"</code></pre>
     <pre><code>{
   "mode": "listing",
-  "url": "https://…/roms/gameboy-advance/?page=1&amp;sort=popularity",
+  "url": "/roms/gameboy-advance/?page=1&amp;sort=popularity",
   "games": [
     { "slug": "gameboy-advance-rom-pokemon-firered-version",
-      "url": "https://…/gameboy-advance-rom-pokemon-firered-version/",
+      "url": "/gameboy-advance-rom-pokemon-firered-version/",
       "title": "Pokemon: FireRed Version",
       "thumb": "https://cache.downloadroms.io/….jpg" },
     … หน้าละประมาณ 36 เกม
@@ -186,26 +187,29 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
   <h2><span class="m">GET</span><code>/api/search?q={คำค้น}</code></h2>
   <div class="card">
     <pre><code class="curl-search">curl "…/api/search?q=pokemon"</code></pre>
-    <pre><code>{ "mode": "listing", "url": "https://…/search/?q=pokemon",
+    <pre><code>{ "mode": "listing", "url": "/search/?q=pokemon",
   "games": [ { "slug": …, "url": …, "title": …, "thumb": … }, … ],
   "page": 1, "pages": [], "prev": null, "next": null }</code></pre>
   </div>
 
-  <h2><span class="m">GET</span><code>/api/resolve?url={หน้าเกม}&amp;mediaId={เลข}</code></h2>
-  <p class="sub">ดึงลิงก์ดาวน์โหลดจริงของเกม — รับ <code>url</code> (URL หน้าเกมเต็ม) หรือ <code>slug</code>
-  (เช่น <code>gameboy-advance-rom-pokemon-firered-version</code>) · <code>mediaId</code> เลือกได้ ถ้าไม่ใส่จะอ่านจากหน้าเกมให้เอง</p>
+  <h2><span class="m">GET</span><code>/api/resolve?url={หน้าเกม}|slug={slug}</code></h2>
+  <p class="sub">ดึงลิงก์ดาวน์โหลดพร้อมใช้ของเกม — รับ <code>slug</code> (เช่น <code>gameboy-advance-rom-pokemon-firered-version</code>)
+  หรือ <code>url</code> ได้ทั้ง URL เต็มและ path แบบ relative (เช่น <code>/gameboy-advance-rom-pokemon-firered-version/</code>)
+  · <code>mediaId</code> เลือกได้ ถ้าไม่ใส่จะอ่านจากหน้าเกมให้เอง</p>
   <div class="card">
     <pre><code class="curl-resolve">curl "…/api/resolve?slug=gameboy-advance-rom-pokemon-firered-version"</code></pre>
     <pre><code>{
   "mode": "game",
-  "url": "https://…/gameboy-advance-rom-pokemon-firered-version/",
+  "url": "/gameboy-advance-rom-pokemon-firered-version/",
   "mediaId": 13459,
   "title": "Pokemon: FireRed Version",
   "console": "Gameboy Advance (GBA)",
   "thumb": "https://…",
   "link": {
     "ok": true,
-    "url": "https://…/output.bin",
+    "url": "https://…/api/dl/9f2c14a8…d3",
+    "download_url": "https://…/api/dl/9f2c14a8…d3",
+    "proxied": true,
     "name": "Pokemon: FireRed Version.zip",
     "size": 5192434,
     "source": "Ahboi",
@@ -213,19 +217,22 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
     "region": ""
   }
 }</code></pre>
-    <div class="warn">ลิงก์ใน <code>link.url</code> มีอายุจำกัด (ประมาณไม่กี่ชั่วโมง) และโหลดตรง ๆ ไม่ได้
-    เพราะเซิร์ฟเวอร์ไฟล์บังคับ header <code>Referer</code> — ให้โหลดผ่าน /api/download เท่านั้น
-    (ระบบแนบ Referer ที่จำเป็นให้โดยอัตโนมัติ)</div>
+    <div class="warn">ใช้ลิงก์จาก <code>link.download_url</code> ได้ทันที — เป็นลิงก์ของเซิร์ฟเวอร์ API เอง
+    ระบบจะดึงไฟล์จากต้นทางพร้อมแนบ header ที่โฮสต์ไฟล์บังคับ (เช่น Referer) ให้เอง ผู้เรียกจึงไม่ต้องตั้ง header
+    และจะไม่เห็นโดเมนไฟล์ต้นทางใน response ใด ๆ · ลิงก์มีอายุราว 6 ชั่วโมง (ลิงก์ต้นทางเองก็มีอายุระดับเดียวกัน)
+    หมดอายุให้เรียก /api/resolve รับลิงก์ใหม่</div>
   </div>
 
   <h2><span class="m">GET</span><code>/api/download?u={ลิงก์ไฟล์}&amp;name={ชื่อไฟล์}</code></h2>
   <p class="sub">พร็อกซีดาวน์โหลด — API จะยิงไปที่ลิงก์ไฟล์พร้อมแนบ header <code>Referer</code>
   ที่โฮสต์ไฟล์ต้องการให้โดยอัตโนมัติ แล้วส่งไฟล์กลับมาเป็น stream
-  รองรับ <code>Range</code> (โหลดต่อ) และตั้งชื่อไฟล์ด้วย <code>name=</code></p>
+  รองรับ <code>Range</code> (โหลดต่อ) และตั้งชื่อไฟล์ด้วย <code>name=</code>
+  · สำหรับแหล่ง romsgames ปกติไม่ต้องใช้ endpoint นี้เอง — ใช้ <code>link.download_url</code> จาก /api/resolve ตรง ๆ สะดวกกว่า</p>
   <div class="card">
-    <pre><code class="curl-download">curl -L -o game.zip "…/api/download?u=&lt;ลิงก์จาก /api/resolve&gt;&amp;name=game.zip"
+    <pre><code class="curl-download">curl -L -o game.zip "&lt;ค่า link.download_url จาก /api/resolve&gt;"
 
-# ควรโหลดผ่าน /api/download เท่านั้น — ระบบแนบ header ที่จำเป็นให้เอง
+# ลิงก์พร้อมใช้จาก /api/resolve โหลดได้เลย ไม่ต้องตั้ง header เอง
+# /api/download ใช้เมื่อต้องการส่งลิงก์ไฟล์ตรงของแหล่งอื่น (romsfun/gbdev) เข้าพร็อกซี
 # และรับเฉพาะลิงก์ไฟล์ของแหล่งที่ deployment เปิดใช้เท่านั้น</code></pre>
     <div class="warn">ข้อจำกัดบนเว็บออนไลน์ (serverless): ไฟล์ขนาดใหญ่มากอาจโดนตัดกลางคัน
     ตามเวลาจำกัดของ function (~60 วินาที) ถ้าโหลดไม่สำเร็จ ให้เรียก /api/resolve รับลิงก์ใหม่แล้วโหลดซ้ำ
@@ -243,14 +250,13 @@ const gba = cat.consoles.find(c =&gt; c.slug === "gameboy-advance");
 // 2) เกมหน้าแรกของหมวด (เลื่อนหน้าด้วย d.next / d.prev)
 const list = await (await fetch(`${BASE}/api/games?console=${gba.slug}&amp;page=1`)).json();
 
-// 3) ลิงก์ดาวน์โหลดจริงของเกมแรก
+// 3) ลิงก์ดาวน์โหลดพร้อมใช้ของเกมแรก
 const game = list.games[0];
-const info = await (await fetch(`${BASE}/api/resolve?url=${encodeURIComponent(game.url)}`)).json();
+const info = await (await fetch(`${BASE}/api/resolve?slug=${encodeURIComponent(game.slug)}`)).json();
 console.log(info.title, info.link.name, info.link.size);
 
-// 4) ดาวน์โหลดผ่านพร็อกซี (แนบ Referer ให้เอง)
-location.href = `${BASE}/api/download?u=${encodeURIComponent(info.link.url)}`
-              + `&amp;name=${encodeURIComponent(info.link.name)}`;</code></pre>
+// 4) ดาวน์โหลด — ลิงก์เดียวจบ ระบบแนบ header ที่จำเป็นให้เอง
+location.href = info.link.download_url;</code></pre>
   </div>
 
   <h2>ข้อควรรู้</h2>
@@ -259,7 +265,10 @@ location.href = `${BASE}/api/download?u=${encodeURIComponent(info.link.url)}`
       <li><b>CORS</b> — ทุก endpoint ตอบ <code>Access-Control-Allow-Origin: *</code> เรียกจากเว็บ/แอปใดก็ได้ (รองรับ OPTIONS preflight)</li>
       <li><b>Cache</b> — ผลหน้าเว็บและลิงก์ถูกจำไว้ในเซิร์ฟเวอร์ 15 นาที ทำให้เรียกซ้ำเร็วและสุภาพต่อเว็บต้นทาง</li>
       <li><b>ความสุภาพ</b> — API หน่วง 0.3 วินาทีต่อคำขอไปเว็บต้นทาง ควรเรียกแบบเหลื่อมเวลา ไม่ยิงพร้อมกันเป็นสิบ ๆ</li>
-      <li><b>ลิงก์หมดอายุ</b> — ถ้า /api/download ตอบ 502 "ลิงก์อาจหมดอายุ" ให้เรียก /api/resolve ใหม่</li>
+      <li><b>ลิงก์หมดอายุ</b> — <code>link.download_url</code> มีอายุราว 6 ชั่วโมง และถ้า /api/download ตอบ 502 "ลิงก์อาจหมดอายุ"
+      ให้เรียก /api/resolve ใหม่</li>
+      <li><b>ไม่เปิดเผยโดเมนต้นทาง</b> — response อ้างหน้าเกม/หมวดแบบ path (เช่น <code>/gameboy-advance-rom-x/</code>)
+      และลิงก์ไฟล์เป็น <code>/api/dl/…</code> ของเซิร์ฟเวอร์ API เอง ผู้เรียกจึงไม่ต้องใส่ header เองและไม่เห็นเว็บไฟล์ต้นทาง</li>
       <li><b>ความปลอดภัย</b> — /api/resolve รับเฉพาะ URL ของแหล่งที่ deployment เปิดใช้ และ /api/download รับเฉพาะ
       ลิงก์ไฟล์จากโฮสต์ของแหล่งที่เปิดใช้เท่านั้น (โดเมนต้นทางจึงไม่ปรากฏในเอกสารนี้)</li>
       <li><b>ลิขสิทธิ์</b> — ไฟล์ ROM ส่วนใหญ่เป็นลิขสิทธิ์ของเจ้าของเกม โปรดใช้เฉพาะที่กฎหมายในพื้นที่ของท่านอนุญาต

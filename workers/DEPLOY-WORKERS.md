@@ -16,13 +16,14 @@
 | `site/index.html`, `site/docs.html` | หน้าเว็บที่ Worker เสิร์ฟ (สำเนาของไฟล์ชื่อเดียวกันที่ root) |
 | `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` + ENABLED_SOURCES + `[env.public]` สำหรับ deploy ตัวแจกสาธารณะ + binding KV `CONFIG_KV` ของหลังบ้าน |
 | `workers/package.json` | script สำหรับ wrangler (dev / deploy) |
-| `workers/src/core.js` | logic ของ romsgames.net + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
+| `workers/src/core.js` | logic ของแหล่ง romsgames + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
+| `workers/src/dlstore.js` | ลิงก์ดาวน์โหลดแบบไม่เปิดเผยต้นทาง: ฝัง URL ไฟล์จริงใน KV → คืน `/api/dl/<รหัส>` (อายุ 6 ชม.) |
 | `workers/src/sources/nswpedia.js` | adapter แหล่งที่ 2: nswpedia.com (Switch) — listing/search/resolve ลิงก์ 1fichier |
 | `workers/src/sources/romsfun.js` | adapter แหล่งที่ 3: romsfun.com (66 เครื่อง) — listing/search/resolve ลิงก์เซ็น CDN (ticket 2-step) |
 | `workers/src/sources/gbdev.js` | adapter แหล่งที่ 4: Homebrew Hub (gbdev.io) — เนื้อหาโฮมบริวฟรีลิขสิทธิ์ GB/GBC/GBA/NES ไฟล์จาก GitHub raw |
 | `workers/src/shared.js` | ค่าคงที่ร่วม: CORS + ระบบเปิด/ปิดแหล่ง (ALL_SOURCES/FREE_SOURCES/enabledSources) + json() |
 | `workers/src/admin.js` | หลังบ้านทั้งระบบ: โหมดจาก KV (CONFIG_KV) + ADMIN_KEY + หน้าปุ่ม /admin + /api/admin/status + POST /api/admin/mode |
-| `workers/src/routes.js` | handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download) — router ใน index.js เลือกใช้ |
+| `workers/src/routes.js` | handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download/dl) — router ใน index.js เลือกใช้ |
 | `workers/src/index.js` | router dispatch + errorResponse + /api/info + gate เปิด/ปิดแหล่ง (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
 ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
@@ -46,8 +47,9 @@ paths เหมือนเวอร์ชัน Vercel 100% — เปลี่
 | `GET /api/games?console={slug}&page={n}&q={คำ}` | รายการเกมแบ่งหน้า (กรองด้วย q ได้) |
 | `GET /api/search?q={คำ}` | ค้นหาทั้งเว็บ |
 | `GET /api/lookup?url={หน้า}` | อ่านหน้าเกม/หน้ารวมเป็น JSON |
-| `GET /api/resolve?url={หน้าเกม}\|slug={slug}` | ลิงก์ดาวน์โหลดจริง + ขนาดไฟล์ |
+| `GET /api/resolve?url={หน้าเกม}\|slug={slug}` | ลิงก์ดาวน์โหลดพร้อมใช้ (`link.download_url`) + ขนาดไฟล์ |
 | `GET /api/link?url={หน้าเกม}` | alias ของ resolve |
+| `GET /api/dl/{รหัส}` | ดาวน์โหลดจากลิงก์ที่ /api/resolve สร้างให้ (แนบ header ให้อัตโนมัติ, รองรับ Range, อายุ ~6 ชม.) |
 | `GET /api/download?u={ลิงก์}&name={ชื่อ}` | พร็อกซีสตรีม (แนบ Referer + รองรับ Range) |
 | `GET /api/file?u={ลิงก์}` | alias ของ download |
 | `GET /admin` | หน้าหลังบ้าน (ปุ่มสลับโหมด — ต้องใช้ admin key) |
@@ -63,7 +65,7 @@ router ยัง normalize path ให้ด้วย: `//api/ping` (จาก b
 
 | source | เว็บ | หมวด | โหลดไฟล์ยังไง |
 |---|---|---|---|
-| `romsgames` (ค่าเริ่มต้นโหมดส่วนตัว) | romsgames.net | 105 เครื่อง | ผ่าน `/api/download` (แนบ Referer + Range) |
+| `romsgames` (ค่าเริ่มต้นโหมดส่วนตัว) | แหล่งภายใน (ไม่เปิดเผยโดเมน) | 105 เครื่อง | resolve คืน `link.download_url` พร้อมใช้ (ผ่าน `/api/dl/<รหัส>` — แนบ header ให้เอง + Range) |
 | `nswpedia` | nswpedia.com (Switch NSP/XCI) | `all` + genre (action, rpg, …) | **ไม่ผ่านพร็อกซี** — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ |
 | `romsfun` | romsfun.com (GBA/NES/SNES/PS1/…) | 66 เครื่อง (จากหน้า /roms/ ของเว็บ) | ลิงก์เซ็น CDN ~24 ชม. ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน `/api/download?source=romsfun` (สตรีม + Range) |
 | `gbdev` | Homebrew Hub (hh.gbdev.io — โฮมบริวฟรีลิขสิทธิ์) | `all` + platform (gb, gbc, gba, nes) | ไฟล์บน raw.githubusercontent.com — โหลดตรงได้เลย หรือผ่าน `/api/download?source=gbdev` (สตรีม + Range, ไม่ต้องมี Referer) |
@@ -268,7 +270,8 @@ BASE="https://romsgames-api.<account>.workers.dev"
 curl "$BASE/api/ping"
 curl "$BASE/api/consoles"
 curl "$BASE/api/games?console=gameboy-advance&page=1"
-curl "$BASE/api/resolve?url=https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/"
+curl "$BASE/api/resolve?slug=gameboy-advance-rom-pokemon-firered-version"
+# → link.download_url ชี้กลับมาที่ /api/dl/<รหัส> ของ Worker นี้เอง — กดโหลดได้เลย ระบบแนบ header ให้
 
 # แหล่งที่ 2: nswpedia.com (Nintendo Switch) — ลิงก์ตรงของ 1fichier
 curl "$BASE/api/catalog?source=nswpedia"
@@ -289,7 +292,7 @@ curl "$BASE/api/resolve?source=gbdev&slug=adjustris"
 # โหลดตรงได้เลย หรือผ่านพร็อกซี:
 curl -L -H "Range: bytes=0-999999" "$BASE/api/download?source=gbdev&u=<ลิงก์ raw.githubusercontent>" -o part1.bin
 
-# โหลดไฟล์จริงผ่าน Worker (แนบ Referer ให้เอง) — รองรับโหลดต่อด้วย Range
+# โหลดผ่านพร็อกซี (romsfun/gbdev หรือโหมดสำรอง u= ของ romsgames) — รองรับโหลดต่อด้วย Range
 curl -L "$BASE/api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip
 curl -L -H "Range: bytes=0-999999" "$BASE/api/download?u=<ลิงก์ไฟล์>" -o part1.bin
 

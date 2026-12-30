@@ -1,4 +1,4 @@
-# ROM Catalog & Downloader — คลังเกม romsgames.net ในหน้าเว็บของคุณ
+# ROM Catalog & Downloader — คลังเกม ROM ในหน้าเว็บของคุณ
 
 ## ไฟล์ใน repo นี้
 
@@ -98,9 +98,10 @@ python roms_app.py --port 9000 --no-browser            # ตัวเลือ�
 ## ใช้ลิงก์กับโปรแกรมอื่น
 
 ```bash
-curl -L -H "Referer: https://www.romsgames.net/" -o game.zip "ลิงก์"
+curl -L -o game.zip "http://127.0.0.1:8900/v1/download?u=<ลิงก์จาก /v1/link>&name=game.zip"
 ```
-(download manager เช่น IDM/FDM ตั้ง Referer ค่านี้ในหน้าตั้งค่า)
+(โหลดผ่าน API ของแอปแล้วระบบแนบ header ที่โฮสต์ไฟล์บังคับให้เอง — ถ้าต้องโหลดตรงด้วย
+download manager เช่น IDM/FDM ให้ตั้ง Referer เป็นหน้าเว็บต้นทางของไฟล์ในหน้าตั้งค่าโปรแกรม)
 
 ## Deploy ขึ้น Vercel
 

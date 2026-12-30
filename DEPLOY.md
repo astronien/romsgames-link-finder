@@ -76,6 +76,6 @@ curl "$BASE/api/resolve?slug=gameboy-advance-rom-pokemon-firered-version"
   (`roms_app.py`) จากเครือข่ายบ้านแทน หรือ deploy บนเครื่อง/เซิร์ฟเวอร์ที่ใช้ IP บ้าน
 - **Function timeout 60 วินาที** (ตั้งไว้ใน vercel.json แล้ว) — พอสำหรับ resolve
   ลิงก์/เปิดหน้าเว็บ แต่การสตรีมไฟล์ใหญ่ผ่าน `/api/download` อาจถูกตัดกลางคัน
-  ไฟล์ใหญ่แนะนำโหลดตรงจากเครื่องผู้ใช้พร้อม Referer:
-  `curl -L -H "Referer: https://www.romsgames.net/" -o game.zip "ลิงก์"`
+  ไฟล์ใหญ่แนะนำโหลดผ่านแอปโหมด local (`roms_app.py`) แทน — ไม่มีข้อจำกัดเวลา
+  และระบบแนบ header ที่โฮสต์ไฟล์บังคับให้เอง
 - ลิงก์ดาวน์โหลดมีอายุหลายชั่วโมง หมดอายุเรียก `/api/resolve` ใหม่ได้เสมอ

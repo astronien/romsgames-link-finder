@@ -16,6 +16,8 @@ compatibility_date = "2025-06-01"
 #   • โหมดแจกสาธารณะ = เปลี่ยนค่าด้านล่างเป็น "gbdev" แล้ว push (เหลือเฉพาะแหล่งโฮมบริวเผยแพร่ฟรี)
 #     หรือ deploy สองตัวแยกกันด้วยแบบ A: npx wrangler deploy --env public (ดู workers/wrangler.toml)
 # แหล่งที่ปิด: API ตอบ 403 ทันที · หน้าเว็บและหน้าเอกสารซ่อนปุ่ม/หัวข้อของแหล่งนั้นให้เอง
+# หลังบ้าน /admin (ปุ่มสลับโหมด ส่วนตัว ↔ สาธารณะ ไม่ต้อง push ใหม่): ต้องผูก KV namespace ชื่อ CONFIG_KV
+#   และตั้ง secret ADMIN_KEY ก่อน — ทำใน Dashboard: Settings → Bindings/Variables (ดู DEPLOY-WORKERS.md หัวข้อ "หลังบ้าน")
 [vars]
 ENABLED_SOURCES = "romsgames,nswpedia,romsfun,gbdev"
 

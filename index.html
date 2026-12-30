@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ROM Catalog — romsgames.net</title>
+<title>ROM Catalog &amp; Downloader</title>
 <style>
 :root{--bg:#0b1220;--card:#111a2e;--line:#22304d;--txt:#e6edf7;--dim:#8ea0bd;
 --acc:#10e9b0;--acc2:#4686ff;--bad:#ff6b6b}
@@ -100,7 +100,7 @@ code{word-break:break-all}
 <body>
 <div class="wrap">
   <h1><span class="fa">🎮</span> ROM Catalog &amp; Downloader</h1>
-  <p class="sub" id="subline">คลังเกมจาก romsgames.net, nswpedia.com (Switch), romsfun.com (66 เครื่อง) และ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
+  <p class="sub" id="subline">คลังเกมจาก romsgames (แหล่งเริ่มต้น), nswpedia.com (Switch), romsfun.com (66 เครื่อง) และ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
   ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia/romsfun/gbdev ได้ลิงก์ตรงต่อไฟล์</p>
 
   <div class="tabs">
@@ -124,7 +124,7 @@ code{word-break:break-all}
     <div id="viewConsoles" class="card">
       <div class="row" style="margin-top:0">
         <b id="srcLabel">แหล่งเว็บ:</b>
-        <button id="srcRom" class="b-sm">🎮 romsgames.net</button>
+        <button id="srcRom" class="b-sm">🎮 romsgames</button>
         <button id="srcNsw" class="b-sm">🔀 nswpedia (Switch)</button>
         <button id="srcFun" class="b-sm">🕹️ romsfun (66 เครื่อง)</button>
         <button id="srcHh" class="b-sm">🐣 Homebrew Hub (ฟรี)</button>
@@ -155,8 +155,7 @@ code{word-break:break-all}
   <!-- ================= แท็บวาง URL ================= -->
   <div id="tab-url" hidden>
     <div class="card">
-      <textarea id="urls" placeholder="วาง URL หน้าเกม เช่น https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/
-หรือ URL หน้ารวมของเครื่อง เช่น https://www.romsgames.net/roms/gameboy-advance/?page=2
+      <textarea id="urls" placeholder="วาง URL หน้าเกม หรือ URL หน้ารวมของเครื่องจากแหล่งที่เลือก
 ได้หลาย URL พร้อมกัน คั่นด้วยบรรทัดใหม่"></textarea>
       <div class="row">
         <button id="go" class="b-main">🚀 ดึงลิงค์ดาวน์โหลด</button>
@@ -177,14 +176,13 @@ code{word-break:break-all}
     <details>
       <summary>ℹ️ วิธีใช้เพิ่มเติม / ทำไมต้องรันผ่าน localhost</summary>
       <ul>
-        <li>ลิงก์ไฟล์ต้องแนบ header <b>Referer</b> จึงจะดาวน์โหลดได้ กดปุ่มในแอปนี้แล้วไฟล์จะไหลผ่าน
+        <li>ลิงก์ไฟล์บางแหล่งต้องแนบ header <b>Referer</b> จึงจะดาวน์โหลดได้ กดปุ่มในแอปนี้แล้วไฟล์จะไหลผ่าน
         <code>/api/file</code> ของเซิร์ฟเวอร์แอป จึงโหลดติดเลย</li>
         <li>กด ⬇ บนการ์ดเกมในกริด = ดึงลิงก์แล้วเริ่มดาวน์โหลดทันที</li>
         <li>ติ๊กเลือกหลายเกม (ข้ามหน้าก็ได้) แล้วกดแถบล่าง "ดึงลิงค์ + โหลดเลย" — ทำได้ครั้งละไม่เกิน 30 เกม
         ถ้าเบราว์เซอร์ถามเรื่องการดาวน์โหลดหลายไฟล์ ให้กดอนุญาต</li>
         <li>ใช้แบบ command line: <code>python roms_app.py --cli "URL" --out links.txt</code></li>
-        <li>ลิงก์ที่คัดลอกไปใช้กับโปรแกรมอื่น (เช่น curl/IDM) ต้องแนบ Referer เอง:
-        <code>curl -L -H "Referer: https://www.romsgames.net/" -o game.zip "ลิงค์"</code></li>
+        <li>ไฟล์ของแหล่ง romsgames ควรโหลดผ่านปุ่มในแอปหรือ <code>/api/file</code> เสมอ — ระบบแนบ header ที่จำเป็นให้โดยอัตโนมัติ ไม่ต้องตั้งค่าเอง</li>
         <li>ลิงก์มีอายุจำกัด (มีวันที่ในรหัสลิงก์) หากโหลดไม่ได้ให้กดดึงลิงก์ใหม่</li>
       </ul>
     </details>

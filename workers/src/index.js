@@ -5,6 +5,9 @@
 //
 // ระบบเปิด/ปิดแหล่งข้อมูล: env ENABLED_SOURCES = รายชื่อแหล่งที่เปิด คั่นด้วย ","
 //   ไม่ตั้ง = เปิดทุกแหล่ง (โหมดส่วนตัว/พัฒนา) · "gbdev" = โหมดแจกสาธารณะ (เหลือแหล่งฟรี)
+// หลังบ้าน (admin): หน้า /admin มีปุ่มสลับโหมด ส่วนตัว ↔ สาธารณะ ได้ทันทีโดยไม่ต้อง deploy ใหม่
+//   เก็บโหมดใน KV (binding CONFIG_KV) · ป้องกันด้วย secret ADMIN_KEY · ไม่ตั้งคีย์ = หลังบ้านปิดอัตโนมัติ
+//   โหมดที่เลือกถูกตัดกับรายการฐานของ deployment เสมอ — ตัวแจก (config ฐาน gbdev) เปิดแหล่งลิขสิทธิ์ไม่ได้เด็ดขาด
 //
 // ตัวอย่างหลัง deploy:
 //   curl https://romsgames-api.<account>.workers.dev/api/ping
@@ -23,7 +26,7 @@ import * as hh from "./sources/gbdev.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "*",
 };
 
@@ -45,6 +48,257 @@ function enabledSources(env) {
   const list = ALL_SOURCES.filter((s) => want.includes(s));
   return list.length ? list : FREE_SOURCES;
 }
+
+// ---------------------------------------------------------------- หลังบ้าน: โหมด ส่วนตัว ↔ สาธารณะ (KV + ADMIN_KEY)
+// โหมดเก็บใน KV (binding CONFIG_KV, key "mode") แล้ว override ENABLED_SOURCES ของ deployment นั้น:
+//   "private" = เปิดทุกแหล่ง · "public" = เหลือแหล่งฟรี · ลบ key (mode=auto) = กลับไปตาม ENABLED_SOURCES
+// กฎความปลอดภัยสำคัญ: โหมดที่เลือกจะถูก "ตัดกับรายการฐาน" (intersect) ก่อนใช้เสมอ —
+//   deployment ที่ config ฐานเป็นตัวแจก (เช่น [env.public.vars] ENABLED_SOURCES="gbdev")
+//   จึงเปิดแหล่งลิขสิทธิ์ไม่ได้ แม้คีย์หลุดหรือโหมดใน KV ถูกตั้งเป็น private ก็ตาม
+// ป้องกันด้วย secret ADMIN_KEY (npx wrangler secret put ADMIN_KEY) — ไม่ตั้งคีย์ = หลังบ้านปิด (403 ทุก endpoint)
+// อ่านค่าจาก KV พร้อม cache ใน isolate 60 วินาที เพื่อไม่ต้องยิง KV ทุก request (โควต้า KV ฟรี: อ่าน 100k/วัน)
+const MODE_LISTS = { private: ALL_SOURCES, public: FREE_SOURCES };
+const MODE_TTL_MS = 60_000;
+let modeCache = { value: null, at: 0, ok: false };
+
+async function getRuntimeMode(env) {
+  if (!env || !env.CONFIG_KV) return null;
+  const now = Date.now();
+  if (modeCache.ok && now - modeCache.at < MODE_TTL_MS) return modeCache.value;
+  let value = null;
+  try {
+    const raw = await env.CONFIG_KV.get("mode");
+    value = raw === "private" || raw === "public" ? raw : null;
+  } catch {
+    value = null;   // KV พัง/อ่านไม่ได้ = ใช้ค่า config ฐานแทน (fail-safe)
+  }
+  modeCache = { value, at: now, ok: true };
+  return value;
+}
+
+function setModeCache(value) {
+  modeCache = { value, at: Date.now(), ok: true };
+}
+
+// รายการแหล่งที่ใช้จริง = โหมดที่เลือก ∩ รายการฐานของ deployment (ถ้าไม่มีโหมด = ใช้ฐานตรง ๆ)
+function effectiveSources(base, mode) {
+  if (!mode || !MODE_LISTS[mode]) return base;
+  const list = MODE_LISTS[mode].filter((s) => base.includes(s));
+  return list.length ? list : base;
+}
+
+function baseModeLabel(base) {
+  if (base.length === ALL_SOURCES.length) return "private";
+  if (base.length === FREE_SOURCES.length && base[0] === FREE_SOURCES[0]) return "public";
+  return "custom";
+}
+
+// เทียบ key แบบ constant-time กัน timing attack เบื้องต้น (คีย์เป็นสตริงสั้น ๆ พอไหว แต่ทำให้ถูกหลัก)
+function safeEqual(a, b) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(String(a || ""));
+  const bb = enc.encode(String(b || ""));
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < Math.max(ab.length, bb.length); i++) {
+    diff |= (ab[i] || 0) ^ (bb[i] || 0);
+  }
+  return diff === 0;
+}
+
+function adminPageResponse() {
+  return new Response(ADMIN_PAGE_HTML, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...CORS },
+  });
+}
+
+async function handleAdmin(request, env, pathname) {
+  const adminEnabled = !!(env && env.ADMIN_KEY);
+  const kvConfigured = !!(env && env.CONFIG_KV);
+  const url = new URL(request.url);
+  const key = (url.searchParams.get("key") || request.headers.get("x-admin-key") || "").trim();
+  if (!adminEnabled) {
+    return json({
+      error: "ยังไม่ได้ตั้ง ADMIN_KEY บน deployment นี้ — หลังบ้านปิดอยู่ ตั้งด้วย: npx wrangler secret put ADMIN_KEY",
+    }, 403);
+  }
+  if (!safeEqual(key, env.ADMIN_KEY)) {
+    return json({ error: "key ไม่ถูกต้อง — ใส่คีย์ที่ตั้งไว้ตอน wrangler secret put ADMIN_KEY" }, 403);
+  }
+  if (!kvConfigured) {
+    return json({
+      error: "ยังไม่ได้ผูก KV namespace CONFIG_KV — สร้างด้วย npx wrangler kv namespace create CONFIG_KV แล้วใส่ id ใน wrangler.toml (ดู DEPLOY-WORKERS.md)",
+    }, 503);
+  }
+
+  if (pathname === "/api/admin/status") {
+    const mode = await getRuntimeMode(env);
+    const base = enabledSources(env);
+    const eff = effectiveSources(base, mode);
+    return json({
+      ok: true,
+      mode,                                             // null = ยังไม่เคยกดปุ่ม (ใช้ตาม config)
+      modeSource: mode ? "kv" : "config",
+      baseMode: baseModeLabel(base),                    // ฐานของ deployment นี้ — โหมดที่เลือกไม่มีสิทธิ์เกินฐาน
+      sources: eff,
+      defaultSource: eff[0],
+      baseSources: base,
+    });
+  }
+
+  // POST /api/admin/mode — เปลี่ยนโหมด (บังคับ POST เพื่อกันเผลอยิงผ่านลิงก์/พรีเฟตช์)
+  if (request.method !== "POST") {
+    return json({
+      error: "endpoint นี้รับเฉพาะ POST — เช่น curl -X POST '.../api/admin/mode?key=...&mode=public'",
+    }, 405);
+  }
+  const mode = (url.searchParams.get("mode") || "").trim().toLowerCase();
+  if (!["private", "public", "auto"].includes(mode)) {
+    return json({ error: "mode ต้องเป็น private, public หรือ auto (auto = ล้างค่าที่บันทึก กลับไปตาม ENABLED_SOURCES)" }, 400);
+  }
+  try {
+    if (mode === "auto") {
+      await env.CONFIG_KV.delete("mode");
+    } else {
+      await env.CONFIG_KV.put("mode", mode);
+    }
+  } catch (e) {
+    return json({ error: "เขียน KV ไม่สำเร็จ: " + String((e && e.message) || e) }, 502);
+  }
+  setModeCache(mode === "auto" ? null : mode);   // ให้ isolate นี้เห็นค่าใหม่ทันที (isolate อื่นสูงสุด ~1 นาที)
+  const base = enabledSources(env);
+  const eff = effectiveSources(base, mode === "auto" ? null : mode);
+  return json({
+    ok: true,
+    mode: mode === "auto" ? null : mode,
+    modeSource: mode === "auto" ? "config" : "kv",
+    baseMode: baseModeLabel(base),
+    sources: eff,
+    defaultSource: eff[0],
+    note: "ค่าใหม่ใช้ได้ทันทีที่ URL นี้ — deployment เดียวกันอาจกระจายช้าสุด ~1 นาที",
+  });
+}
+
+// หน้าหลังบ้าน (/admin) — HTML ฝังใน Worker เลย (ไม่อยู่ใน site/ เพื่อไม่โดน assets จับไปก่อน)
+// ปุ่ม 3 ปุ่ม: โหมดส่วนตัว (ทุกแหล่ง) · โหมดสาธารณะ (เฉพาะฟรี) · ตาม config (ล้างค่าที่บันทึก)
+const ADMIN_PAGE_HTML = `<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>หลังบ้าน — เปิด/ปิดโหมดแหล่งข้อมูล</title>
+<style>
+  body { font-family: system-ui, "Noto Sans Thai", "Segoe UI", sans-serif; margin: 0; background: #f2f5f8; color: #1c2733; }
+  .wrap { max-width: 680px; margin: 40px auto; padding: 0 16px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  .sub { color: #51606f; font-size: 14px; margin: 0 0 20px; }
+  .card { background: #fff; border: 1px solid #d9e1e8; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  label { font-size: 14px; color: #51606f; display: block; margin-bottom: 6px; }
+  input[type="password"] { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #c3cfd9; border-radius: 8px; font-size: 15px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #c3cfd9; background: #fff; cursor: pointer; }
+  button:hover { border-color: #0b6bcb; }
+  button.primary { background: #0b6bcb; border-color: #0b6bcb; color: #fff; }
+  button.primary:hover { background: #0a5cb0; }
+  button.danger { border-color: #b3261e; color: #b3261e; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .status { font-size: 15px; line-height: 1.7; }
+  code { background: #eef2f6; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+  .msg { margin-top: 12px; font-size: 14px; min-height: 18px; }
+  .ok { color: #0a7d32; }
+  .err { color: #b3261e; }
+  .muted { color: #51606f; font-size: 13px; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>หลังบ้าน — เปิด/ปิดโหมดแหล่งข้อมูล</h1>
+  <p class="sub">สลับ deployment นี้ระหว่างโหมดส่วนตัว (ทุกแหล่ง) กับโหมดสาธารณะ (เฉพาะแหล่งฟรี) โดยไม่ต้อง deploy ใหม่</p>
+  <div class="card">
+    <label for="key">Admin key (คีย์ที่ตั้งด้วย wrangler secret put ADMIN_KEY)</label>
+    <input id="key" type="password" autocomplete="off" placeholder="วางคีย์ลับแล้วกดโหลดสถานะ">
+    <div class="row">
+      <button class="primary" id="load">โหลดสถานะ</button>
+      <button id="save">จำคีย์ในเครื่องนี้</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="status" id="status">ยังไม่โหลดสถานะ</div>
+    <div class="row">
+      <button class="primary" id="btn-private">โหมดส่วนตัว (ทุกแหล่ง)</button>
+      <button id="btn-public">โหมดสาธารณะ (เฉพาะแหล่งฟรี)</button>
+      <button class="danger" id="btn-auto">ตาม config (ล้างค่าที่บันทึก)</button>
+    </div>
+    <div class="msg" id="msg"></div>
+  </div>
+  <p class="muted">
+    โหมดที่กดจะเก็บใน KV และ override ค่า ENABLED_SOURCES ของ deployment นี้จนกว่าจะกด "ตาม config" ·
+    โหมดที่เลือกไม่มีสิทธิ์เกินฐานของ deployment (ตัวแจกล็อกไว้ที่แหล่งฟรี กดยังไงก็ไม่เปิดแหล่งลิขสิทธิ์) ·
+    ค่าใหม่ใช้ทันทีที่ URL นี้ และกระจายเต็มที่ภายในประมาณ 1 นาที
+  </p>
+</div>
+<script>
+(function () {
+  var KEY_STORAGE = "romApiAdminKey";
+  var keyEl = document.getElementById("key");
+  var statusEl = document.getElementById("status");
+  var msgEl = document.getElementById("msg");
+  keyEl.value = localStorage.getItem(KEY_STORAGE) || "";
+
+  function getKey() { return keyEl.value.trim(); }
+  function setMsg(text, cls) { msgEl.textContent = text; msgEl.className = "msg " + (cls || ""); }
+
+  function modeText(mode) {
+    return mode === "private" ? "ส่วนตัว (ทุกแหล่ง)"
+      : mode === "public" ? "สาธารณะ (เฉพาะแหล่งฟรี)"
+      : "ตาม config ที่ตั้งไว้ใน wrangler.toml";
+  }
+
+  function render(st) {
+    statusEl.innerHTML =
+      "โหมดปัจจุบัน: <b>" + modeText(st.mode) + "</b><br>" +
+      "แหล่งที่เปิด: <b>" + st.sources.join(", ") + "</b> (เริ่มต้น: <code>" + st.defaultSource + "</code>)<br>" +
+      "ฐานของ deployment นี้: <code>" + st.baseMode + "</code> — โหมดที่เลือกไม่มีสิทธิ์เกินฐานนี้";
+  }
+
+  async function call(path, init) {
+    setMsg("กำลังติดต่อ...");
+    try {
+      var r = await fetch(path, init || {});
+      var j = await r.json();
+      if (!r.ok) { setMsg(j.error || ("HTTP " + r.status), "err"); return null; }
+      setMsg("สำเร็จ", "ok");
+      return j;
+    } catch (e) {
+      setMsg("เชื่อมต่อไม่สำเร็จ: " + e.message, "err");
+      return null;
+    }
+  }
+
+  async function loadStatus() {
+    if (!getKey()) { setMsg("ใส่ admin key ก่อน", "err"); return; }
+    var st = await call("/api/admin/status?key=" + encodeURIComponent(getKey()));
+    if (st) { render(st); setMsg("", ""); }
+  }
+
+  async function setMode(mode) {
+    if (!getKey()) { setMsg("ใส่ admin key ก่อน", "err"); return; }
+    var st = await call("/api/admin/mode?key=" + encodeURIComponent(getKey()) + "&mode=" + mode, { method: "POST" });
+    if (st) render(st);
+  }
+
+  document.getElementById("load").onclick = loadStatus;
+  document.getElementById("save").onclick = function () {
+    localStorage.setItem(KEY_STORAGE, getKey());
+    setMsg("จำคีย์ในเครื่องนี้แล้ว (เก็บใน localStorage ของเบราว์เซอร์)", "ok");
+  };
+  document.getElementById("btn-private").onclick = function () { setMode("private"); };
+  document.getElementById("btn-public").onclick = function () { setMode("public"); };
+  document.getElementById("btn-auto").onclick = function () { setMode("auto"); };
+  if (keyEl.value) loadStatus();
+})();
+</script>
+</body>
+</html>`;
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
@@ -74,7 +328,7 @@ function errorResponse(e, kind = "page") {
   return json({ error: String(e.message || e) }, 500);
 }
 
-function infoResponse(enabled) {
+function infoResponse(enabled, adminEnabled) {
   const endpoints = {
     "GET /api/ping": "ตรวจสถานะ API (รายงาน sources ที่เปิดใน deployment นี้)",
     "GET /api/consoles": "รายชื่อหมวดเครื่องเกมทั้งหมด",
@@ -87,6 +341,11 @@ function infoResponse(enabled) {
     "GET /api/link?url={หน้าเกม}": "alias ของ /api/resolve (url เท่านั้น)",
     "GET /api/file?u={ลิงก์ไฟล์}": "alias ของ /api/download",
   };
+  if (adminEnabled) {
+    endpoints["GET /admin"] = "หน้าหลังบ้าน: ปุ่มเปิด/ปิดโหมด ส่วนตัว ↔ สาธารณะ (ต้องใช้ admin key)";
+    endpoints["GET /api/admin/status?key={key}"] = "สถานะหลังบ้าน: โหมดปัจจุบัน + แหล่งที่เปิด + ฐานของ deployment";
+    endpoints["POST /api/admin/mode?key={key}&mode={private|public|auto}"] = "เปลี่ยนโหมดแหล่งข้อมูล (auto = กลับไปตาม ENABLED_SOURCES)";
+  }
   if (enabled.includes("nswpedia")) {
     endpoints["GET /api/…?source=nswpedia"] =
       "ใช้ nswpedia.com (Switch) เป็นแหล่ง — catalog/games/search/lookup/resolve รองรับหมด";
@@ -117,9 +376,12 @@ function infoResponse(enabled) {
   if (enabled.includes("gbdev")) {
     notes.push("source=gbdev: เนื้อหาเป็นโฮมบริวที่ผู้พัฒนาเผยแพร่ฟรีเอง (ไม่มี ROM เชิงพาณิชย์) ไฟล์บน raw.githubusercontent.com — ไม่บังคับ Referer");
   }
+  if (adminEnabled) {
+    notes.push("หลังบ้าน: เปิดหน้า /admin ใส่ admin key แล้วกดปุ่มสลับโหมด ส่วนตัว ↔ สาธารณะ — โหมดที่เลือก override ENABLED_SOURCES จนกว่าจะเลือก auto และไม่มีสิทธิ์เกินฐานของ deployment");
+  }
   return json({
     app: "rom-catalog",
-    version: "1.0.0",
+    version: "1.1.0",
     runtime: "cloudflare-workers",
     source: "https://www.romsgames.net",
     docs: "/docs",
@@ -128,393 +390,4 @@ function infoResponse(enabled) {
     endpoints,
     notes,
   });
-}
-
-async function handleGames(qs) {
-  const slug = (qs.get("console") || "").trim();
-  if (!/^[a-z0-9-]{2,60}$/.test(slug)) {
-    return json({ error: "ต้องระบุ console=slug (ดูรายชื่อจาก /api/consoles)" }, 400);
-  }
-  let page = parseInt(qs.get("page") || "1", 10);
-  if (!Number.isFinite(page)) page = 1;
-  page = Math.max(1, Math.min(page, 500));
-  const q = (qs.get("q") || "").trim().toLowerCase();
-  let data;
-  try {
-    data = await fetchPage(`${BASE}/roms/${slug}/?page=${page}&sort=popularity`);
-  } catch (e) {
-    if (e instanceof UpstreamHTTPError && e.status === 404) {
-      return json({ error: `ไม่พบหมวดเครื่อง '${slug}' (HTTP 404)` }, 404);
-    }
-    throw e;
-  }
-  if (q) {
-    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
-    data = { ...data, games, filtered_by: q };
-  }
-  return json(data);
-}
-
-async function handleSearch(qs) {
-  const q = (qs.get("q") || "").trim().slice(0, 80);
-  if (!q) {
-    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?q=pokemon" }, 400);
-  }
-  return json(await fetchSearch(q));
-}
-
-async function handleLookup(qs) {
-  const url = (qs.get("url") || "").trim();
-  if (!isRomsUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
-  }
-  return json(await fetchPage(url));
-}
-
-async function handleResolve(qs, allowSlug) {
-  let url = (qs.get("url") || "").trim();
-  let slug = (qs.get("slug") || "").trim();
-  if (allowSlug) {
-    if (url && !url.startsWith("http")) {
-      slug = url;      // ยอมรับค่าเดียวผ่าน url= ด้วย
-      url = "";
-    }
-    if (!url && slug) {
-      if (!/^[a-z0-9-]{2,120}$/.test(slug)) {
-        return json({ error: "รูปแบบ slug ไม่ถูกต้อง" }, 400);
-      }
-      url = `${BASE}/${slug}/`;
-    }
-    if (!url) {
-      return json({ error: "ต้องระบุ url= หรือ slug= ของหน้าเกม" }, 400);
-    }
-  } else if (!url) {
-    // /api/link (เหมือน link.py): url ว่าง = ผ่านเข้าเงื่อนไข is_roms_url ไม่ผ่าน
-    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
-  }
-  if (!isRomsUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
-  }
-  const page = await fetchPage(url);
-  if (page.mode !== "game") {
-    return json({
-      error: allowSlug
-        ? "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม — ใช้ /api/games สำหรับหน้ารวม"
-        : "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม",
-    }, 400);
-  }
-  const midRaw = (qs.get("mediaId") || "").trim();
-  const mid = /^\d+$/.test(midRaw) ? parseInt(midRaw, 10) : page.mediaId;
-  const link = await getDownloadLink(page.url, mid);
-  return json({ ...page, link });
-}
-
-// ---------------------------------------------------------------- nswpedia handlers
-async function handleNswGames(qs) {
-  const genre = (qs.get("console") || "all").trim().toLowerCase();
-  if (!/^[a-z0-9-]{1,40}$/.test(genre)) {
-    return json({ error: "console= ต้องเป็น genre หรือ 'all' (ดูรายการจาก /api/catalog?source=nswpedia)" }, 400);
-  }
-  let page = parseInt(qs.get("page") || "1", 10);
-  if (!Number.isFinite(page)) page = 1;
-  page = Math.max(1, Math.min(page, 500));
-  const q = (qs.get("q") || "").trim().toLowerCase();
-  let data;
-  try {
-    data = await nsw.fetchGames({ genre: genre === "all" ? "" : genre, page });
-  } catch (e) {
-    if (e instanceof UpstreamHTTPError && e.status === 404) {
-      return json({ error: `ไม่พบหมวด '${genre}' (HTTP 404)` }, 404);
-    }
-    throw e;
-  }
-  if (q) {
-    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
-    data = { ...data, games, filtered_by: q };
-  }
-  return json(data);
-}
-
-async function handleNswSearch(qs) {
-  const q = (qs.get("q") || "").trim().slice(0, 80);
-  if (!q) {
-    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=nswpedia&q=pokemon" }, 400);
-  }
-  return json(await nsw.fetchSearch(q));
-}
-
-async function handleNswLookup(qs) {
-  const url = (qs.get("url") || "").trim();
-  if (!nsw.isNswUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ nswpedia.com" }, 400);
-  }
-  return json(await nsw.fetchPage(url));
-}
-
-async function handleNswResolve(qs) {
-  const url = (qs.get("url") || "").trim();
-  const slug = (qs.get("slug") || "").trim();
-  const input = url || slug;
-  if (!input) {
-    return json({ error: "ต้องระบุ url= (หน้าเกม/หน้าดาวน์โหลด) หรือ slug= เช่น rain-world-10023" }, 400);
-  }
-  try {
-    return json(await nsw.resolve(input));
-  } catch (e) {
-    // input ไม่ถูกต้อง → 400 | network/upstream → ส่งต่อให้ errorGuard (502)
-    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
-    return json({ error: e.message }, 400);
-  }
-}
-
-function handleNswDownloadNotAllowed() {
-  return json({
-    error: "ไฟล์ของ nswpedia โฮสต์บน 1fichier — ไม่ผ่านพร็อกซีนี้ ให้เปิดลิงก์ตรงจาก "
-      + "/api/resolve?source=nswpedia (โหมดฟรีของ 1fichier มีเวลารอ/โหลดทีละไฟล์ตามกติกาผู้ให้บริการ)",
-  }, 400);
-}
-
-// ---------------------------------------------------------------- romsfun handlers
-async function handleRfGames(qs) {
-  const slug = (qs.get("console") || "").trim().toLowerCase();
-  if (!/^[a-z0-9-]{1,60}$/.test(slug)) {
-    return json({ error: "ต้องระบุ console=slug (ดูรายชื่อจาก /api/consoles?source=romsfun)" }, 400);
-  }
-  let page = parseInt(qs.get("page") || "1", 10);
-  if (!Number.isFinite(page)) page = 1;
-  page = Math.max(1, Math.min(page, 500));
-  const q = (qs.get("q") || "").trim().toLowerCase();
-  let data;
-  try {
-    data = await rf.fetchGames({ console: slug, page });
-  } catch (e) {
-    if (e instanceof UpstreamHTTPError && e.status === 404) {
-      return json({ error: `ไม่พบหมวดเครื่อง '${slug}' (HTTP 404)` }, 404);
-    }
-    throw e;
-  }
-  if (q) {
-    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
-    data = { ...data, games, filtered_by: q };
-  }
-  return json(data);
-}
-
-async function handleRfSearch(qs) {
-  const q = (qs.get("q") || "").trim().slice(0, 80);
-  if (!q) {
-    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=romsfun&q=pokemon" }, 400);
-  }
-  return json(await rf.fetchSearch(q));
-}
-
-async function handleRfLookup(qs) {
-  const url = (qs.get("url") || "").trim();
-  if (!rf.isRomsfunUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ romsfun.com" }, 400);
-  }
-  return json(await rf.fetchPage(url));
-}
-
-async function handleRfResolve(qs) {
-  const url = (qs.get("url") || "").trim();
-  const slug = (qs.get("slug") || "").trim();
-  const input = url || slug;
-  if (!input) {
-    return json({ error: "ต้องระบุ url= (หน้าเกม/หน้าดาวน์โหลด) หรือ slug= เช่น zoids-saga-34547" }, 400);
-  }
-  try {
-    const limit = parseInt((qs.get("files") || "").trim(), 10) || 10;
-    return json(await rf.resolve(input, { limit }));
-  } catch (e) {
-    // input ไม่ถูกต้อง → 400 | network/upstream → ส่งต่อให้ errorGuard (502)
-    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
-    return json({ error: e.message }, 400);
-  }
-}
-
-// ---------------------------------------------------------------- gbdev (Homebrew Hub) handlers
-async function handleHhGames(qs) {
-  const consoleSlug = (qs.get("console") || "all").trim().toLowerCase();
-  if (!/^(all|gb|gbc|gba|nes)$/.test(consoleSlug)) {
-    return json({ error: "console= ต้องเป็น all, gb, gbc, gba หรือ nes (ดูรายชื่อจาก /api/catalog?source=gbdev)" }, 400);
-  }
-  let page = parseInt(qs.get("page") || "1", 10);
-  if (!Number.isFinite(page)) page = 1;
-  page = Math.max(1, Math.min(page, 500));
-  const q = (qs.get("q") || "").trim();
-  return json(await hh.fetchGames({ console: consoleSlug, page, q }));   // q ส่งค้นฝั่งเซิร์ฟเวอร์
-}
-
-async function handleHhSearch(qs) {
-  const q = (qs.get("q") || "").trim().slice(0, 80);
-  if (!q) {
-    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=gbdev&q=puzzle" }, 400);
-  }
-  return json(await hh.fetchSearch(q));
-}
-
-async function handleHhLookup(qs) {
-  const url = (qs.get("url") || "").trim();
-  if (!url) {
-    return json({ error: "ต้องระบุ url= เช่น https://hh.gbdev.io/entry/adjustris หรือใช้ slug= กับ /api/resolve" }, 400);
-  }
-  if (!hh.isHhUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ Homebrew Hub (hh.gbdev.io / hh3.gbdev.io)" }, 400);
-  }
-  try {
-    return json(await hh.fetchPage(url));
-  } catch (e) {
-    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
-    return json({ error: e.message }, 400);
-  }
-}
-
-async function handleHhResolve(qs) {
-  const url = (qs.get("url") || "").trim();
-  const slug = (qs.get("slug") || "").trim();
-  const input = url || slug;
-  if (!input) {
-    return json({ error: "ต้องระบุ url= (หน้าเกม Homebrew Hub) หรือ slug= เช่น adjustris" }, 400);
-  }
-  const limit = parseInt((qs.get("files") || "").trim(), 10) || 10;
-  try {
-    return json(await hh.resolve(input, { limit }));
-  } catch (e) {
-    if (e instanceof UpstreamHTTPError) {
-      if (e.status === 404) return json({ error: `ไม่พบเกม slug '${input}' ใน Homebrew Hub (HTTP 404)` }, 404);
-      throw e;
-    }
-    if (e instanceof TypeError) throw e;
-    return json({ error: e.message }, 400);
-  }
-}
-
-async function handleFile(request, qs, opts = {}) {
-  const fileUrl = (qs.get("u") || "").trim();
-  const name = (qs.get("name") || "").trim();
-  const upstream = await openFileStream(fileUrl, request.headers.get("Range"), opts);
-  const headers = { ...CORS };
-  for (const k of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]) {
-    const v = upstream.headers.get(k);
-    if (v) headers[k] = v;
-  }
-  const fname = name || "rom.zip";
-  const safe = fname.replace(/[^A-Za-z0-9._ ()\-\[\]]/g, "_");
-  headers["Content-Disposition"] =
-    `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(fname)}`;
-  // ส่ง upstream.body ต่อออกไปเฉย ๆ = streaming แท้ ไม่กิน RAM ต่อไบต์
-  return new Response(upstream.body, { status: upstream.status, headers });
-}
-
-export default {
-  async fetch(request, env) {
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS });
-    }
-    if (request.method !== "GET") {
-      return json({ error: "รองรับเฉพาะ GET/OPTIONS" }, 405);
-    }
-    const { pathname, searchParams } = new URL(request.url);
-    // normalize: ยุบ "//" ที่เกิดจากต่อ base URL ที่ลงท้าย / (เช่น BASE="https://x.workers.dev/" + "/api/...")
-    // แล้วค่อยตัด trailing slash — ทำให้ //api/ping และ /api/ping/ ตอบเหมือน /api/ping ไม่ติด 404
-    let p = pathname.replace(/\/{2,}/g, "/");
-    if (p.length > 1) p = p.replace(/\/+$/, "");
-    // เลือกแหล่งข้อมูล — เฉพาะแหล่งที่ deployment นี้เปิด (env ENABLED_SOURCES)
-    // ไม่ใส่ ?source= = ใช้แหล่งเริ่มต้นคือตัวแรกของรายการที่เปิด (ส่วนตัว: romsgames · ตัวแจก: gbdev)
-    const enabled = enabledSources(env);
-    const source = (searchParams.get("source") || "").trim().toLowerCase() || enabled[0];
-    if (!ALL_SOURCES.includes(source)) {
-      return json({
-        error: `source '${source}' ไม่รู้จัก — รองรับ: ${ALL_SOURCES.join(", ")}`,
-        sources: enabled,
-      }, 400);
-    }
-    if (!enabled.includes(source)) {
-      return json({
-        error: `แหล่ง '${source}' ปิดใช้งานใน deployment นี้ (ENABLED_SOURCES) — แหล่งที่เปิด: ${enabled.join(", ")}`,
-        sources: enabled,
-      }, 403);
-    }
-    try {
-      switch (p) {
-        case "/":
-        case "/docs":
-        case "/api":
-        case "/api/info":
-          return infoResponse(enabled);
-        case "/api/ping":
-          return json({ ok: true, app: "rom-catalog", version: "1.0.0", docs: "/docs",
-            sources: enabled, defaultSource: enabled[0] });
-        case "/api/consoles":
-        case "/api/catalog":
-          return json(source === "nswpedia" ? await nsw.fetchGenres()
-            : source === "romsfun" ? await rf.fetchGenres()
-            : source === "gbdev" ? await hh.fetchGenres()
-            : await fetchConsoles());
-        case "/api/games":
-          return source === "nswpedia"
-            ? await errorGuard(handleNswGames(searchParams), "page")
-            : source === "romsfun"
-            ? await errorGuard(handleRfGames(searchParams), "page")
-            : source === "gbdev"
-            ? await errorGuard(handleHhGames(searchParams), "page")
-            : await handleGames(searchParams);
-        case "/api/search":
-          return await errorGuard(
-            source === "nswpedia" ? handleNswSearch(searchParams)
-            : source === "romsfun" ? handleRfSearch(searchParams)
-            : source === "gbdev" ? handleHhSearch(searchParams)
-            : handleSearch(searchParams), "search");
-        case "/api/lookup":
-          return await errorGuard(
-            source === "nswpedia" ? handleNswLookup(searchParams)
-            : source === "romsfun" ? handleRfLookup(searchParams)
-            : source === "gbdev" ? handleHhLookup(searchParams)
-            : handleLookup(searchParams), "page");
-        case "/api/link":
-        case "/api/resolve":
-          return await errorGuard(
-            source === "nswpedia"
-              ? handleNswResolve(searchParams)
-            : source === "romsfun"
-              ? handleRfResolve(searchParams)
-            : source === "gbdev"
-              ? handleHhResolve(searchParams)
-            : handleResolve(searchParams, p === "/api/resolve"), "page");
-        case "/api/download":
-        case "/api/file":
-          if (source === "nswpedia") return handleNswDownloadNotAllowed();
-          if (source === "romsfun") {
-            return await errorGuard(handleFile(request, searchParams, {
-              allowedHosts: rf.RF_FILE_HOSTS,
-              referer: rf.RF_BASE + "/",
-            }), "file");
-          }
-          if (source === "gbdev") {
-            return await errorGuard(handleFile(request, searchParams, {
-              allowedHosts: hh.HH_FILE_HOSTS,
-              referer: null,   // GitHub ไม่บังคับ Referer — ไม่ต้องแนบ
-            }), "file");
-          }
-          return await errorGuard(handleFile(request, searchParams), "file");
-        default:
-          if (p.startsWith("/api/")) {
-            return json({ error: `endpoint '${p}' ไม่รู้จัก — ดูรายการที่ /api/info` }, 404);
-          }
-          return json({ error: "ไม่พบหน้า — endpoint ทั้งหมดอยู่ใต้ /api/ (ดู /api/info)" }, 404);
-      }
-    } catch (e) {
-      return errorResponse(e, "page");
-    }
-  },
-};
-
-// ช่วย map ข้อผิดพลาดของ handler ย่อย (ให้ข้อความตรงกับ .py ต้นฉบับ)
-async function errorGuard(promise, kind) {
-  try {
-    return await promise;
-  } catch (e) {
-    return errorResponse(e, kind);
-  }
 }

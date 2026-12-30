@@ -100,7 +100,7 @@ code{word-break:break-all}
 <body>
 <div class="wrap">
   <h1><span class="fa">🎮</span> ROM Catalog &amp; Downloader</h1>
-  <p class="sub">คลังเกมจาก romsgames.net, nswpedia.com (Switch), romsfun.com (66 เครื่อง) และ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
+  <p class="sub" id="subline">คลังเกมจาก romsgames.net, nswpedia.com (Switch), romsfun.com (66 เครื่อง) และ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — เลือกแหล่ง → เลือกหมวด → เลือกเกม
   ไฟล์ romsgames ถ่ายทอดผ่านเซิร์ฟเวอร์ของแอป (แนบ Referer ให้อัตโนมัติ) ส่วน nswpedia/romsfun/gbdev ได้ลิงก์ตรงต่อไฟล์</p>
 
   <div class="tabs">
@@ -123,7 +123,7 @@ code{word-break:break-all}
 
     <div id="viewConsoles" class="card">
       <div class="row" style="margin-top:0">
-        <b>แหล่งเว็บ:</b>
+        <b id="srcLabel">แหล่งเว็บ:</b>
         <button id="srcRom" class="b-sm">🎮 romsgames.net</button>
         <button id="srcNsw" class="b-sm">🔀 nswpedia (Switch)</button>
         <button id="srcFun" class="b-sm">🕹️ romsfun (66 เครื่อง)</button>
@@ -266,6 +266,30 @@ $('srcRom').onclick=()=>setSrc('romsgames');
 $('srcNsw').onclick=()=>setSrc('nswpedia');
 $('srcFun').onclick=()=>setSrc('romsfun');
 $('srcHh').onclick=()=>setSrc('gbdev');
+
+/* ---------- เปิด/ปิดแหล่งตาม deployment (อ่านจาก /api/info) ---------- */
+// Worker รายงานแหล่งที่เปิดใช้ใน field sources (จาก ENABLED_SOURCES ฝั่งเซิร์ฟเวอร์)
+// ตัวส่วนตัว/พัฒนา = เห็นทุกแหล่ง · ตัวแจกสาธารณะ = เหลือแค่แหล่งฟรี ปุ่มอื่นซ่อนให้เอง
+const SRC_META={romsgames:{btn:'srcRom'},nswpedia:{btn:'srcNsw'},romsfun:{btn:'srcFun'},gbdev:{btn:'srcHh'}};
+const ALL_SRC=Object.keys(SRC_META);
+let ENABLED=ALL_SRC.slice(),DEFAULT_SRC='romsgames';
+async function initSources(){
+ try{
+  const d=await jget('/api/info');
+  if(Array.isArray(d.sources)&&d.sources.length){
+   ENABLED=d.sources.filter(s=>SRC_META[s]);
+   if(!ENABLED.length)ENABLED=ALL_SRC.slice();
+   DEFAULT_SRC=SRC_META[d.defaultSource]?d.defaultSource:ENABLED[0];
+  }
+ }catch(e){/* API เก่า/ตอบไม่สำเร็จ → เปิดทุกแหล่งเหมือนเดิม */}
+ const one=ENABLED.length===1;
+ $('srcLabel').hidden=one;   // เหลือแหล่งเดียว = ไม่ต้องมีปุ่มเลือก
+ for(const k of ALL_SRC)$(SRC_META[k].btn).hidden=one||!ENABLED.includes(k);
+ if(!ENABLED.includes(SRC)){SRC=DEFAULT_SRC;localStorage.setItem('src',SRC);}
+ if(one)$('subline').textContent=SRC==='gbdev'
+  ?'คลังโฮมบริวจาก Homebrew Hub (GB/GBC/GBA/NES เผยแพร่ฟรีโดยผู้พัฒนา) — เลือกหมวด → เลือกเกม · ไฟล์โหลดตรงจาก GitHub หรือผ่านเซิร์ฟเวอร์แอปก็ได้'
+  :'คลังเกมจากแหล่งเดียวของ deployment นี้ — เลือกหมวด → เลือกเกม';
+}
 
 /* ---------- หมวดเครื่องเกม ---------- */
 let consoles=[];
@@ -482,8 +506,7 @@ $('go').onclick=async()=>{
 
 /* ---------- เริ่มต้น ---------- */
 tab('catalog');
-renderSrc();
-loadCatalog();
+initSources().then(()=>{renderSrc();loadCatalog();});
 </script>
 </body>
 </html>

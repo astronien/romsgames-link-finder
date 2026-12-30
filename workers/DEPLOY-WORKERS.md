@@ -14,13 +14,16 @@
 |---|---|
 | `wrangler.toml` (ที่ root) | config สำหรับ **deploy แบบ C (เชื่อม Git)** — Cloudflare มองหา config ที่ root ก่อน ถ้าไม่มีจะเดาเองเป็น static site อย่างเดียว → API 404 + มี `[vars]` ENABLED_SOURCES ให้แก้ได้ |
 | `site/index.html`, `site/docs.html` | หน้าเว็บที่ Worker เสิร์ฟ (สำเนาของไฟล์ชื่อเดียวกันที่ root) |
-| `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` + ENABLED_SOURCES + `[env.public]` สำหรับ deploy ตัวแจกสาธารณะ |
+| `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` + ENABLED_SOURCES + `[env.public]` สำหรับ deploy ตัวแจกสาธารณะ + binding KV `CONFIG_KV` ของหลังบ้าน |
 | `workers/package.json` | script สำหรับ wrangler (dev / deploy) |
 | `workers/src/core.js` | logic ของ romsgames.net + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
 | `workers/src/sources/nswpedia.js` | adapter แหล่งที่ 2: nswpedia.com (Switch) — listing/search/resolve ลิงก์ 1fichier |
 | `workers/src/sources/romsfun.js` | adapter แหล่งที่ 3: romsfun.com (66 เครื่อง) — listing/search/resolve ลิงก์เซ็น CDN (ticket 2-step) |
 | `workers/src/sources/gbdev.js` | adapter แหล่งที่ 4: Homebrew Hub (gbdev.io) — เนื้อหาโฮมบริวฟรีลิขสิทธิ์ GB/GBC/GBA/NES ไฟล์จาก GitHub raw |
-| `workers/src/index.js` | router ทุก endpoint + dispatch ตาม `?source=` + gate เปิด/ปิดแหล่งตาม ENABLED_SOURCES (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
+| `workers/src/shared.js` | ค่าคงที่ร่วม: CORS + ระบบเปิด/ปิดแหล่ง (ALL_SOURCES/FREE_SOURCES/enabledSources) + json() |
+| `workers/src/admin.js` | หลังบ้านทั้งระบบ: โหมดจาก KV (CONFIG_KV) + ADMIN_KEY + หน้าปุ่ม /admin + /api/admin/status + POST /api/admin/mode |
+| `workers/src/routes.js` | handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download) — router ใน index.js เลือกใช้ |
+| `workers/src/index.js` | router dispatch + errorResponse + /api/info + gate เปิด/ปิดแหล่ง (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
 ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
 
@@ -28,6 +31,7 @@
 |---|---|
 | `/` | หน้าคลังเกม (site/index.html) |
 | `/docs` | เอกสาร API (site/docs.html) |
+| `/admin` | หน้าหลังบ้าน: ปุ่มสลับโหมด ส่วนตัว ↔ สาธารณะ (ต้องใช้ admin key — ดูหัวข้อ "หลังบ้าน" ด้านล่าง) |
 | `/api/*` | Worker จัดการ — สตรีมไฟล์ใหญ่ได้ต่อเนื่อง ไม่มี maxDuration |
 
 paths เหมือนเวอร์ชัน Vercel 100% — เปลี่ยนแค่ base URL ก็ย้ายมาได้ทันที
@@ -46,6 +50,9 @@ paths เหมือนเวอร์ชัน Vercel 100% — เปลี่
 | `GET /api/link?url={หน้าเกม}` | alias ของ resolve |
 | `GET /api/download?u={ลิงก์}&name={ชื่อ}` | พร็อกซีสตรีม (แนบ Referer + รองรับ Range) |
 | `GET /api/file?u={ลิงก์}` | alias ของ download |
+| `GET /admin` | หน้าหลังบ้าน (ปุ่มสลับโหมด — ต้องใช้ admin key) |
+| `GET /api/admin/status?key={key}` | สถานะโหมดปัจจุบัน + แหล่งที่เปิด + ฐานของ deployment |
+| `POST /api/admin/mode?key={key}&mode={private\|public\|auto}` | เปลี่ยนโหมดแหล่งข้อมูล (auto = กลับไปตาม ENABLED_SOURCES) |
 
 ทุก endpoint เปิด CORS `*` และ cache ผล 15 นาทีเหมือนต้นฉบับ
 router ยัง normalize path ให้ด้วย: `//api/ping` (จาก base URL ลงท้าย `/`) และ `/api/ping/` ตอบเหมือน `/api/ping`
@@ -130,6 +137,55 @@ curl -i "$BASE/api/catalog?source=romsfun"   # ตัวแจก (gbdev เท�
 curl "$BASE/api/games?console=gb"            # ตัวแจก: ไม่ใส่ source = ใช้ gbdev ทันที
 ```
 
+## หลังบ้าน: ปุ่มเปิด/ปิดโหมด ส่วนตัว ↔ สาธารณะ (/admin)
+
+ถ้าไม่อยาก deploy ใหม่ทุกครั้งที่จะสลับโหมด — เปิดหน้า `https://romsgames-api.<account>.workers.dev/admin`
+แล้วกดปุ่มได้เลย: **โหมดส่วนตัว (ทุกแหล่ง)** / **โหมดสาธารณะ (เฉพาะแหล่งฟรี)** / **ตาม config (ล้างค่าที่บันทึก)**
+
+- โหมดที่กดถูกเก็บใน **KV namespace ชื่อ CONFIG_KV** แล้ว **override ค่า ENABLED_SOURCES** ของ deployment นั้น (กด "ตาม config" = ล้างค่าที่บันทึก กลับไปตาม wrangler.toml)
+- ป้องกันด้วย **secret ADMIN_KEY** — ยังไม่ตั้งคีย์ = หลังบ้านปิดอัตโนมัติ (ตอบ 403 ทุก endpoint ของ admin)
+- **กฎความปลอดภัย:** โหมดที่เลือกถูกตัดกับรายการฐานของ deployment เสมอ (intersect) — ตัวแจกที่ config ฐานเป็น `gbdev` จะถูกล็อกที่แหล่งฟรี กดปุ่มไหน / คีย์หลุดไปก็**เปิดแหล่งลิขสิทธิ์ไม่ได้เด็ดขาด**
+- ค่าใหม่ใช้ทันทีที่ URL นั้น และกระจายเต็มที่ภายใน ~1 นาที (อ่านโหมดจาก KV พร้อม cache 60 วินาที — โควต้า KV ฟรีเปิดใช้สบาย)
+- KV ทั้งสอง worker ใช้ namespace เดียวกัน = กดที่ไหนโหมดทั้งระบบก็ตรงกัน (และตัวแจกยังโดน cap อยู่ดี)
+
+ตั้งค่าครั้งเดียว (แบบ A — ใช้ wrangler):
+
+```bash
+cd workers
+npx wrangler kv namespace create CONFIG_KV
+#   → ก๊อปค่า id ที่ขึ้นในผลลัพธ์ (แนว: id = "abcd1234...") ไปใส่แทนคำว่า REPLACE_WITH_YOUR_KV_ID
+#     ใน workers/wrangler.toml ให้ครบ 2 จุด: [[kv_namespaces]] บนสุด และ [[env.public.kv_namespaces]]
+#   (wrangler เวอร์ชันเก่า: npx wrangler kv:namespace create CONFIG_KV)
+
+npx wrangler secret put ADMIN_KEY               # คีย์หลังบ้านของตัวส่วนตัว — พิมพ์คีย์ลับ (สตริงยาว ๆ) แล้ว Enter
+npx wrangler secret put ADMIN_KEY --env public  # คีย์ของตัวแจก (จะใช้คีย์เดียวกันหรือต่างกันก็ได้)
+
+npx wrangler deploy
+npx wrangler deploy --env public
+```
+
+เสร็จแล้วเปิด `/admin` → วางคีย์ → กด **โหลดสถานะ** → กดปุ่มโหมดที่ต้องการ จบ (ปุ่ม "จำคีย์ในเครื่องนี้" เก็บคีย์ไว้ใน localStorage เพื่อไม่ต้องพิมพ์ซ้ำ — อย่าใช้บนเครื่องสาธารณะ)
+
+สั่งผ่าน curl ก็ได้ (เหมือนกับกดปุ่ม):
+
+```bash
+BASE="https://romsgames-api.<account>.workers.dev"
+KEY="คีย์ลับของคุณ"
+
+curl "$BASE/api/admin/status?key=$KEY"                     # ดูโหมดปัจจุบัน + แหล่งที่เปิด
+curl -X POST "$BASE/api/admin/mode?key=$KEY&mode=public"   # กดโหมดสาธารณะ → ping เหลือ gbdev ทันที
+curl "$BASE/api/ping"
+curl -X POST "$BASE/api/admin/mode?key=$KEY&mode=private"  # กดกลับโหมดส่วนตัว → ครบ 4 แหล่ง
+curl "$BASE/api/ping"
+curl -X POST "$BASE/api/admin/mode?key=$KEY&mode=auto"     # ล้างค่าที่บันทึก กลับไปตาม ENABLED_SOURCES
+curl -i "$BASE/api/admin/status?key=ผิด"                   # ต้องตอบ 403
+```
+
+ข้อผิดพลาดที่เจอบ่อย: ตอบ 403 พร้อมข้อความ "ยังไม่ได้ตั้ง ADMIN_KEY" = ยังไม่ได้รัน `wrangler secret put` · ตอบ 503 "ยังไม่ได้ผูก KV" = ยังไม่ได้สร้าง/ใส่ id ของ CONFIG_KV · deploy แล้ว error ที่บรรทัด `[[kv_namespaces]]` = ยังไม่ได้แทน `REPLACE_WITH_YOUR_KV_ID` ด้วย id จริง
+
+ใช้ deploy แบบ B/C: หลังบ้านต้องผูก binding เองใน Dashboard —
+**KV**: Workers → ตัว Worker → **Settings** → **Bindings** (หรือ Variables) → **Add** → **KV namespace** → Variable name: `CONFIG_KV` · **Secret**: ที่เดียวกัน Add → **Secret** → name: `ADMIN_KEY` ใส่คีย์ลับ (ตั้งแล้ว redeploy อีกครั้งให้ binding มีผล)
+
 ## วิธี deploy — เลือก 1 ใน 3 แบบ
 
 ### แบบ A: Wrangler CLI (แนะนำ)
@@ -145,6 +201,7 @@ npx wrangler deploy
 ได้ URL ทันที: `https://romsgames-api.<account>.workers.dev` — หน้าเว็บ + API ใช้ได้เลย
 (ต้องการตัวแจกสาธารณะด้วย → รันเพิ่มอีกคำสั่ง: `npx wrangler deploy --env public`
 ดูรายละเอียดในหัวข้อ "เปิด/ปิดแหล่งที่มีลิขสิทธิ์" ด้านบน)
+(ต้องการหลังบ้านปุ่มสลับโหมดด้วย → ตั้งค่าตามหัวข้อ "หลังบ้าน" ด้านบน: สร้าง KV + ใส่ id + ตั้ง ADMIN_KEY แล้ว deploy ใหม่อีกรอบ)
 
 ### แบบ B: แปะโค้ดใน Dashboard (ได้ API อย่างเดียว ไม่มีหน้าเว็บ)
 
@@ -159,6 +216,7 @@ npx wrangler deploy
 > แบบนี้ไม่มี static assets จึงเปิด `/` จะเจอ JSON สรุป endpoint (ตัวเดียวกับ `/api/info`) แทนหน้าเว็บ
 > เหมาะกับกรณี frontend โฮสต์ไว้ที่อื่นแล้วเรียก API ข้ามโดเมน (เปิด CORS ไว้ให้แล้ว)
 > จะเปิด/ปิดแหล่งก็ได้: Settings → Variables → เพิ่ม `ENABLED_SOURCES` (เช่น `gbdev`)
+> จะใช้หลังบ้าน /admin ก็ได้: ผูก KV `CONFIG_KV` + secret `ADMIN_KEY` ใน Settings → Bindings (ดูหัวข้อ "หลังบ้าน")
 
 ### แบบ C: เชื่อม Git repo (deploy อัตโนมัติเวลา push)
 
@@ -233,6 +291,16 @@ curl -L -H "Range: bytes=0-999999" "$BASE/api/download?source=gbdev&u=<ลิง
 # โหลดไฟล์จริงผ่าน Worker (แนบ Referer ให้เอง) — รองรับโหลดต่อด้วย Range
 curl -L "$BASE/api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip
 curl -L -H "Range: bytes=0-999999" "$BASE/api/download?u=<ลิงก์ไฟล์>" -o part1.bin
+
+# หลังบ้าน (ถ้าตั้ง ADMIN_KEY + KV แล้ว): สลับโหมดแล้วดูผลที่ /api/ping
+KEY="คีย์ลับของคุณ"
+curl "$BASE/api/admin/status?key=$KEY"                     # โหมดปัจจุบัน + แหล่งที่เปิด
+curl -X POST "$BASE/api/admin/mode?key=$KEY&mode=public"   # กดโหมดสาธารณะ → ping เหลือ gbdev
+curl "$BASE/api/ping"
+curl -X POST "$BASE/api/admin/mode?key=$KEY&mode=private"  # กลับโหมดส่วนตัว → ครบ 4 แหล่ง
+curl "$BASE/api/ping"
+curl -i "$BASE/api/admin/status?key=ผิด"                   # คีย์ผิดต้องตอบ 403
+# (ถ้ายังไม่ตั้ง ADMIN_KEY ตัว endpoint เหล่านี้จะตอบ 403 พร้อมข้อความบอกวิธีตั้ง — เป็นพฤติกรรมปกติ)
 ```
 
 แล้วเปิด `$BASE/` ในเบราว์เซอร์ — หน้าคลังเกมต้องโหลดหมวดได้ทันที (หน้าเว็บกับ API อยู่ origin เดียวกัน ไม่ติด CORS)

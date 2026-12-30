@@ -43,8 +43,8 @@ li{margin:5px 0}
 <div class="wrap">
   <p><a class="back" href="/">← กลับหน้าคลังเกม</a></p>
   <h1>เอกสาร API — ROM Catalog</h1>
-  <p class="sub">REST API แบบ JSON สำหรับดึงรายชื่อหมวดเครื่อง รายการเกม และลิงก์ดาวน์โหลดจาก
-  <a href="https://www.romsgames.net" target="_blank" rel="noopener">romsgames.net</a>
+  <p class="sub">REST API แบบ JSON สำหรับดึงรายชื่อหมวดเครื่อง รายการเกม และลิงก์ดาวน์โหลด
+  จากแหล่งที่ deployment นี้เปิดใช้ (ดูรายการจาก <code>/api/ping</code>)
   ใช้ทำแอปของท่านเองได้ทุกภาษา — ทุก endpoint เปิด CORS ให้ทุก origin
   (<code>Access-Control-Allow-Origin: *</code>)</p>
 
@@ -72,13 +72,13 @@ li{margin:5px 0}
   </div>
 
   <h2>เลือกแหล่งข้อมูล — พารามิเตอร์ <code>source</code></h2>
-  <p class="sub" id="srcsub">ทุก endpoint หลักเพิ่มพารามิเตอร์ <code>source</code> — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง</p>
+  <p class="sub" id="srcsub">ทุก endpoint หลักเพิ่มพารามิเตอร์ <code>source</code> — ไม่ใส่ = ใช้แหล่งเริ่มต้น (romsgames) เหมือนเดิมทุกอย่าง</p>
   <div class="dim">deployment ที่ตั้งค่า <code>ENABLED_SOURCES</code> เฉพาะบางแหล่ง (โหมดแจกสาธารณะ) จะตอบ 403
   เมื่อเรียกแหล่งที่ปิด — และหน้านี้จะซ่อนหัวข้อของแหล่งที่ปิดให้เอง</div>
   <div class="card">
     <table>
       <tr><th>source</th><th>เว็บต้นทาง</th><th>หมวด (consoles)</th><th>การโหลดไฟล์</th></tr>
-      <tr data-src="romsgames"><td><code>romsgames</code> (ค่าเริ่มต้น)</td><td>romsgames.net</td><td>105 เครื่องเกม</td>
+      <tr data-src="romsgames"><td><code>romsgames</code> (ค่าเริ่มต้น)</td><td>แหล่งภายใน (ไม่เปิดเผยโดเมน)</td><td>105 เครื่องเกม</td>
           <td>ผ่าน <code>/api/download</code> — API แนบ Referer ให้ + รองรับ Range</td></tr>
       <tr data-src="nswpedia"><td><code>nswpedia</code></td><td>nswpedia.com (Nintendo Switch NSP/XCI)</td><td><code>all</code> + genre (action, rpg, indie, …)</td>
           <td><b>ไม่ผ่านพร็อกซี</b> — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ ให้เปิดโหลดเอง</td></tr>
@@ -151,7 +151,7 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
     <pre><code>{
   "mode": "catalog",
   "consoles": [
-    { "slug": "nintendo-ds", "url": "https://www.romsgames.net/roms/nintendo-ds/",
+    { "slug": "nintendo-ds", "url": "https://…/roms/nintendo-ds/",
       "name": "Nintendo DS", "count": 6195, "icon": "https://…png" },
     { "slug": "gameboy-advance", "name": "Gameboy Advance", "count": 2304, … },
     … รวม 105 หมวด
@@ -169,10 +169,10 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
     <pre><code class="curl-games">curl "…/api/games?console=gameboy-advance&amp;page=1"</code></pre>
     <pre><code>{
   "mode": "listing",
-  "url": "https://www.romsgames.net/roms/gameboy-advance/?page=1&amp;sort=popularity",
+  "url": "https://…/roms/gameboy-advance/?page=1&amp;sort=popularity",
   "games": [
     { "slug": "gameboy-advance-rom-pokemon-firered-version",
-      "url": "https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/",
+      "url": "https://…/gameboy-advance-rom-pokemon-firered-version/",
       "title": "Pokemon: FireRed Version",
       "thumb": "https://cache.downloadroms.io/….jpg" },
     … หน้าละประมาณ 36 เกม
@@ -186,7 +186,7 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
   <h2><span class="m">GET</span><code>/api/search?q={คำค้น}</code></h2>
   <div class="card">
     <pre><code class="curl-search">curl "…/api/search?q=pokemon"</code></pre>
-    <pre><code>{ "mode": "listing", "url": "https://www.romsgames.net/search/?q=pokemon",
+    <pre><code>{ "mode": "listing", "url": "https://…/search/?q=pokemon",
   "games": [ { "slug": …, "url": …, "title": …, "thumb": … }, … ],
   "page": 1, "pages": [], "prev": null, "next": null }</code></pre>
   </div>
@@ -195,17 +195,17 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
   <p class="sub">ดึงลิงก์ดาวน์โหลดจริงของเกม — รับ <code>url</code> (URL หน้าเกมเต็ม) หรือ <code>slug</code>
   (เช่น <code>gameboy-advance-rom-pokemon-firered-version</code>) · <code>mediaId</code> เลือกได้ ถ้าไม่ใส่จะอ่านจากหน้าเกมให้เอง</p>
   <div class="card">
-    <pre><code class="curl-resolve">curl "…/api/resolve?url=https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/"</code></pre>
+    <pre><code class="curl-resolve">curl "…/api/resolve?slug=gameboy-advance-rom-pokemon-firered-version"</code></pre>
     <pre><code>{
   "mode": "game",
-  "url": "https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/",
+  "url": "https://…/gameboy-advance-rom-pokemon-firered-version/",
   "mediaId": 13459,
   "title": "Pokemon: FireRed Version",
   "console": "Gameboy Advance (GBA)",
   "thumb": "https://…",
   "link": {
     "ok": true,
-    "url": "https://static.romsgames.net/a20261226XXXX/output.bin",
+    "url": "https://…/output.bin",
     "name": "Pokemon: FireRed Version.zip",
     "size": 5192434,
     "source": "Ahboi",
@@ -214,21 +214,21 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
   }
 }</code></pre>
     <div class="warn">ลิงก์ใน <code>link.url</code> มีอายุจำกัด (ประมาณไม่กี่ชั่วโมง) และโหลดตรง ๆ ไม่ได้
-    เพราะเซิร์ฟเวอร์ไฟล์บังคับ header <code>Referer</code> — ต้องโหลดผ่าน /api/download
-    หรือแนบ Referer เองเมื่อใช้ curl / โปรแกรมดาวน์โหลด</div>
+    เพราะเซิร์ฟเวอร์ไฟล์บังคับ header <code>Referer</code> — ให้โหลดผ่าน /api/download เท่านั้น
+    (ระบบแนบ Referer ที่จำเป็นให้โดยอัตโนมัติ)</div>
   </div>
 
   <h2><span class="m">GET</span><code>/api/download?u={ลิงก์ไฟล์}&amp;name={ชื่อไฟล์}</code></h2>
-  <p class="sub">พร็อกซีดาวน์โหลด — API จะยิงไปที่ลิงก์ไฟล์พร้อมแนบ
-  <code>Referer: https://www.romsgames.net/</code> ให้ แล้วส่งไฟล์กลับมาเป็น stream
+  <p class="sub">พร็อกซีดาวน์โหลด — API จะยิงไปที่ลิงก์ไฟล์พร้อมแนบ header <code>Referer</code>
+  ที่โฮสต์ไฟล์ต้องการให้โดยอัตโนมัติ แล้วส่งไฟล์กลับมาเป็น stream
   รองรับ <code>Range</code> (โหลดต่อ) และตั้งชื่อไฟล์ด้วย <code>name=</code></p>
   <div class="card">
     <pre><code class="curl-download">curl -L -o game.zip "…/api/download?u=&lt;ลิงก์จาก /api/resolve&gt;&amp;name=game.zip"
 
-# หรือโหลดตรงจากเครื่องท่านเองพร้อมแนบ Referer เอง (เหมาะกับไฟล์ใหญ่):
-curl -L -H "Referer: https://www.romsgames.net/" -o game.zip "&lt;ลิงก์จาก /api/resolve&gt;"</code></pre>
+# ควรโหลดผ่าน /api/download เท่านั้น — ระบบแนบ header ที่จำเป็นให้เอง
+# และรับเฉพาะลิงก์ไฟล์ของแหล่งที่ deployment เปิดใช้เท่านั้น</code></pre>
     <div class="warn">ข้อจำกัดบนเว็บออนไลน์ (serverless): ไฟล์ขนาดใหญ่มากอาจโดนตัดกลางคัน
-    ตามเวลาจำกัดของ function (~60 วินาที) ถ้าโหลดไม่สำเร็จ ให้ใช้วิธี curl แนบ Referer เองด้านบนแทน
+    ตามเวลาจำกัดของ function (~60 วินาที) ถ้าโหลดไม่สำเร็จ ให้เรียก /api/resolve รับลิงก์ใหม่แล้วโหลดซ้ำ
     (แอปโลคัล roms_app.py ไม่มีข้อจำกัดนี้)</div>
   </div>
 
@@ -260,8 +260,8 @@ location.href = `${BASE}/api/download?u=${encodeURIComponent(info.link.url)}`
       <li><b>Cache</b> — ผลหน้าเว็บและลิงก์ถูกจำไว้ในเซิร์ฟเวอร์ 15 นาที ทำให้เรียกซ้ำเร็วและสุภาพต่อเว็บต้นทาง</li>
       <li><b>ความสุภาพ</b> — API หน่วง 0.3 วินาทีต่อคำขอไปเว็บต้นทาง ควรเรียกแบบเหลื่อมเวลา ไม่ยิงพร้อมกันเป็นสิบ ๆ</li>
       <li><b>ลิงก์หมดอายุ</b> — ถ้า /api/download ตอบ 502 "ลิงก์อาจหมดอายุ" ให้เรียก /api/resolve ใหม่</li>
-      <li><b>ความปลอดภัย</b> — /api/resolve รับเฉพาะโดเมน romsgames.net และ /api/download รับเฉพาะไฟล์จาก
-      <code>static.romsgames.net</code> / <code>www.romsgames.net</code> เท่านั้น</li>
+      <li><b>ความปลอดภัย</b> — /api/resolve รับเฉพาะ URL ของแหล่งที่ deployment เปิดใช้ และ /api/download รับเฉพาะ
+      ลิงก์ไฟล์จากโฮสต์ของแหล่งที่เปิดใช้เท่านั้น (โดเมนต้นทางจึงไม่ปรากฏในเอกสารนี้)</li>
       <li><b>ลิขสิทธิ์</b> — ไฟล์ ROM ส่วนใหญ่เป็นลิขสิทธิ์ของเจ้าของเกม โปรดใช้เฉพาะที่กฎหมายในพื้นที่ของท่านอนุญาต
       เช่น สำรองแผ่นที่ท่านมีอยู่จริง / โฮมเบรว์ / เกมสาธารณสมบัติ</li>
     </ul>
@@ -274,7 +274,7 @@ document.querySelector(".base-curl").textContent = "curl " + BASE + "/api/ping";
 document.querySelector(".curl-consoles").textContent = "curl " + BASE + "/api/consoles";
 document.querySelector(".curl-games").textContent = 'curl "' + BASE + '/api/games?console=gameboy-advance&page=1"';
 document.querySelector(".curl-search").textContent = 'curl "' + BASE + '/api/search?q=pokemon"';
-document.querySelector(".curl-resolve").textContent = 'curl "' + BASE + '/api/resolve?url=https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/"';
+document.querySelector(".curl-resolve").textContent = 'curl "' + BASE + '/api/resolve?slug=gameboy-advance-rom-pokemon-firered-version"';
 
 /* ซ่อนหัวข้อ/ตารางของแหล่งที่ deployment ปิดไว้ (โหมดแจกสาธารณะ — ENABLED_SOURCES) */
 const KNOWN_SRC = ["romsgames", "nswpedia", "romsfun", "gbdev"];

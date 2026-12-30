@@ -46,7 +46,7 @@ async function handleSearch(qs) {
 async function handleLookup(qs) {
   const url = (qs.get("url") || "").trim();
   if (!isRomsUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
+    return json({ error: "รองรับเฉพาะ URL ของแหล่งเริ่มต้นที่ deployment นี้เปิดใช้" }, 400);
   }
   return json(await fetchPage(url));
 }
@@ -70,10 +70,10 @@ async function handleResolve(qs, allowSlug) {
     }
   } else if (!url) {
     // /api/link (เหมือน link.py): url ว่าง = ผ่านเข้าเงื่อนไข is_roms_url ไม่ผ่าน
-    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
+    return json({ error: "รองรับเฉพาะ URL ของแหล่งเริ่มต้นที่ deployment นี้เปิดใช้" }, 400);
   }
   if (!isRomsUrl(url)) {
-    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
+    return json({ error: "รองรับเฉพาะ URL ของแหล่งเริ่มต้นที่ deployment นี้เปิดใช้" }, 400);
   }
   const page = await fetchPage(url);
   if (page.mode !== "game") {
@@ -169,7 +169,7 @@ async function handleRfGames(qs) {
     data = await rf.fetchGames({ console: slug, page });
   } catch (e) {
     if (e instanceof UpstreamHTTPError && e.status === 404) {
-      return json({ error: `ไม่พบหมวดเครื่อง '${slug}' (HTTP 404)` }, 404);
+      return json({ error: `ไม่พบหมวด '${slug}' (HTTP 404)` }, 404);
     }
     throw e;
   }
@@ -217,7 +217,7 @@ async function handleRfResolve(qs) {
 async function handleHhGames(qs) {
   const consoleSlug = (qs.get("console") || "all").trim().toLowerCase();
   if (!/^(all|gb|gbc|gba|nes)$/.test(consoleSlug)) {
-    return json({ error: "console= ต้องเป็น all, gb, gbc, gba หรือ nes (ดูรายชื่อจาก /api/catalog?source=gbdev)" }, 400);
+    return json({ error: "console= ต้องเป็น all, gb, gbc, gba หรือ nes (ดูรายการจาก /api/catalog?source=gbdev)" }, 400);
   }
   let page = parseInt(qs.get("page") || "1", 10);
   if (!Number.isFinite(page)) page = 1;

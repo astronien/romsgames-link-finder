@@ -18,7 +18,7 @@
 // ตัวอย่างหลัง deploy:
 //   curl https://romsgames-api.<account>.workers.dev/api/ping
 //   curl ".../api/games?console=gameboy-advance&page=1"
-//   curl ".../api/resolve?url=https://www.romsgames.net/<slug>/"
+//   curl ".../api/resolve?slug=<slug>"
 //   curl -L ".../api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip
 //         -H "Range: bytes=0-999999"
 
@@ -112,7 +112,7 @@ function infoResponse(enabled, adminEnabled) {
     app: "rom-catalog",
     version: "1.1.0",
     runtime: "cloudflare-workers",
-    source: "https://www.romsgames.net",
+    source: "internal",
     docs: "/docs",
     sources: enabled,
     defaultSource: enabled[0],

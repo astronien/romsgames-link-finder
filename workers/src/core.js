@@ -26,6 +26,20 @@ export function setAllowedHosts(hosts, opts = {}) {    // [test-only]
   _allowHttp = Boolean(opts.allowHttp);
 }
 
+// ---------------------------------------------------------------- ตัดโดเมนออกจาก URL หน้าเว็บ
+// response ของ API อ้างหน้าเกม/หมวดแบบ path (เช่น "/<slug>/") ไม่แสดงโดเมนต้นทางใน JSON เลย
+// ฝั่งผู้ใช้เรียกกลับได้ด้วย resolve?url=/slug/ หรือ slug=<slug> (URL เต็มก็ยังใช้ได้เหมือนเดิม)
+export function relUrl(url) {
+  try {
+    const u = new URL(url);
+    const baseHost = new URL(BASE).hostname;
+    if (u.hostname === baseHost || u.hostname.endsWith("." + baseHost)) {
+      return (u.pathname || "/") + (u.search || "");
+    }
+  } catch { /* ไม่ใช่ URL ของเว็บต้นทาง → คืนค่าเดิม */ }
+  return url;
+}
+
 // ---------------------------------------------------------------- ข้อผิดพลาด
 export class UpstreamHTTPError extends Error {
   constructor(status, url) {
@@ -80,7 +94,7 @@ export async function httpGetText(url) {
 // ---------------------------------------------------------------- unescape HTML
 const _named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
 export function htmlUnescape(s) {
-  return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
+  return String(s).replace(/&(#[x]?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
     if (ent[0] === "#") {
       const code = (ent[1] === "x" || ent[1] === "X")
         ? parseInt(ent.slice(2), 16)
@@ -107,7 +121,7 @@ export const RE_CARD_ALT = /alt="([^"]*)"/;
 export const RE_CONSOLE_CARD = new RegExp(
   'href="/roms/([a-z0-9-]+)/"[^>]*>' +
   '(?:(?:(?!<a )[\\s\\S])*?<img src="([^"]+)"[^>]*alt="([^"]*)")?' +
-  '(?:(?!<a )[\\s\\S])*?<div[^>]*>\\s*([^<]+?)\\s*</div>\\s*<div[^>]*>([\\d,]+) Games</div>',
+  '(?:(?!<a )[\\s\\S])*?<div[^>]*>\\s*([^<]+?)\\s*<\\/div>\\s*<div[^>]*>([\\d,]+) Games<\\/div>',
   "g",
 );
 
@@ -133,7 +147,7 @@ export function parseGamePage(url, html) {
   const thumbMatch = ogImg ? null : RE_THUMB.exec(html);
   const thumb = ogImg ? htmlUnescape(ogImg[1]) : (thumbMatch ? thumbMatch[1] : "");
   return {
-    mode: "game", url,
+    mode: "game", url: relUrl(url),
     mediaId: parseInt(media[1], 10),
     title, console: consoleName, thumb,
   };
@@ -156,7 +170,7 @@ export function parseGameCards(html) {
     seen.add(slug);
     games.push({
       slug,
-      url: BASE + "/" + slug + "/",
+      url: "/" + slug + "/",
       title: clean || (alt ? alt[1] : slug.replace(/-/g, " ")),
       thumb: img ? htmlUnescape(img[1]) : "",
     });
@@ -175,7 +189,7 @@ export function parseListingPage(url, html) {
   const cm = RE_CURRENT_PAGE.exec(url);
   const cur = cm ? parseInt(cm[1], 10) : 1;
   return {
-    mode: "listing", url, games,
+    mode: "listing", url: relUrl(url), games,
     page: cur, pages: pageNumbers,
     prev: pageNumbers.includes(cur - 1) ? cur - 1 : null,
     next: pageNumbers.includes(cur + 1) ? cur + 1 : null,
@@ -208,7 +222,7 @@ export async function fetchConsoles() {
     seen.add(slug);
     out.push({
       slug,
-      url: `${BASE}/roms/${slug}/`,
+      url: `/roms/${slug}/`,
       name: htmlUnescape(alt || name).trim(),
       count: parseInt(cnt.replace(/,/g, ""), 10),
       icon: htmlUnescape(icon || ""),
@@ -227,7 +241,7 @@ export async function fetchSearch(q) {
   const url = BASE + "/search/?q=" + encodeURIComponent(q);
   const html = await httpGetText(url);
   const data = {
-    mode: "listing", url, games: parseGameCards(html),
+    mode: "listing", url: relUrl(url), games: parseGameCards(html),
     page: 1, pages: [], prev: null, next: null,
   };
   cacheSet(["search", q.toLowerCase()], data);

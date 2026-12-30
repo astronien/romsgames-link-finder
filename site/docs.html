@@ -8,6 +8,7 @@
 :root{--bg:#0b1220;--card:#111a2e;--line:#22304d;--txt:#e6edf7;--dim:#8ea0bd;
 --acc:#10e9b0;--acc2:#4686ff;--bad:#ff6b6b}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--txt);
 font-family:'Segoe UI',system-ui,-apple-system,'Noto Sans Thai',sans-serif;line-height:1.6}
 .wrap{max-width:920px;margin:0 auto;padding:20px clamp(12px,3vw,24px) 60px}
@@ -71,34 +72,36 @@ li{margin:5px 0}
   </div>
 
   <h2>เลือกแหล่งข้อมูล — พารามิเตอร์ <code>source</code></h2>
-  <p class="sub">ทุก endpoint หลักเพิ่มพารามิเตอร์ <code>source</code> — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง</p>
+  <p class="sub" id="srcsub">ทุก endpoint หลักเพิ่มพารามิเตอร์ <code>source</code> — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง</p>
+  <div class="dim">deployment ที่ตั้งค่า <code>ENABLED_SOURCES</code> เฉพาะบางแหล่ง (โหมดแจกสาธารณะ) จะตอบ 403
+  เมื่อเรียกแหล่งที่ปิด — และหน้านี้จะซ่อนหัวข้อของแหล่งที่ปิดให้เอง</div>
   <div class="card">
     <table>
       <tr><th>source</th><th>เว็บต้นทาง</th><th>หมวด (consoles)</th><th>การโหลดไฟล์</th></tr>
-      <tr><td><code>romsgames</code> (ค่าเริ่มต้น)</td><td>romsgames.net</td><td>105 เครื่องเกม</td>
+      <tr data-src="romsgames"><td><code>romsgames</code> (ค่าเริ่มต้น)</td><td>romsgames.net</td><td>105 เครื่องเกม</td>
           <td>ผ่าน <code>/api/download</code> — API แนบ Referer ให้ + รองรับ Range</td></tr>
-      <tr><td><code>nswpedia</code></td><td>nswpedia.com (Nintendo Switch NSP/XCI)</td><td><code>all</code> + genre (action, rpg, indie, …)</td>
+      <tr data-src="nswpedia"><td><code>nswpedia</code></td><td>nswpedia.com (Nintendo Switch NSP/XCI)</td><td><code>all</code> + genre (action, rpg, indie, …)</td>
           <td><b>ไม่ผ่านพร็อกซี</b> — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ ให้เปิดโหลดเอง</td></tr>
-      <tr><td><code>romsfun</code></td><td>romsfun.com (66 เครื่อง: GBA/NES/SNES/PS1/…)</td><td>66 เครื่อง (อ่านจากหน้า /roms/ ของเว็บ)</td>
+      <tr data-src="romsfun"><td><code>romsfun</code></td><td>romsfun.com (66 เครื่อง: GBA/NES/SNES/PS1/…)</td><td>66 เครื่อง (อ่านจากหน้า /roms/ ของเว็บ)</td>
           <td>ลิงก์เซ็น CDN (~24 ชม.) ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน <code>/api/download?source=romsfun</code> (สตรีม + Range) ก็ได้</td></tr>
-      <tr><td><code>gbdev</code></td><td>Homebrew Hub (hh.gbdev.io — โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี)</td><td><code>all</code> + platform (gb, gbc, gba, nes)</td>
+      <tr data-src="gbdev"><td><code>gbdev</code></td><td>Homebrew Hub (hh.gbdev.io — โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี)</td><td><code>all</code> + platform (gb, gbc, gba, nes)</td>
           <td>ไฟล์บน raw.githubusercontent.com — โหลดตรงได้เลย หรือผ่าน <code>/api/download?source=gbdev</code> (สตรีม + Range, ไม่ต้องมี Referer)</td></tr>
     </table>
-    <pre><code>curl ".../api/catalog?source=nswpedia"
+    <pre data-src="nswpedia"><code>curl ".../api/catalog?source=nswpedia"
 curl ".../api/games?source=nswpedia&amp;console=rpg&amp;page=2"
 curl ".../api/search?source=nswpedia&amp;q=zelda"
 curl ".../api/resolve?source=nswpedia&amp;url=https://nswpedia.com/nintendo-switch-roms/action/rain-world"
 # → { "mode":"game", "source":"nswpedia", "title":"Rain World eShop 1.11.7",
 #     "files":[ { "name":"Rain World.nsp", "size":"1.2 GB", "type":"nsp", "host":"1fichier",
 #                 "url":"https://1fichier.com/?…", "direct":true }, … ] }</code></pre>
-    <div class="dim">หมายเหตุ: ลิงก์ที่ได้ตัดพารามิเตอร์ affiliate (?af=) ออกแล้ว · โหมดฟรีของ 1fichier
+    <div class="dim" data-src="nswpedia">หมายเหตุ: ลิงก์ที่ได้ตัดพารามิเตอร์ affiliate (?af=) ออกแล้ว · โหมดฟรีของ 1fichier
     มีเวลารอ/โหลดทีละไฟล์ตามกติกาของผู้ให้บริการ · <code>/api/download?source=nswpedia</code> ตอบ 400
     เพราะไฟล์ไม่ได้โฮสต์ที่เว็บต้นทางเอง</div>
-    <div class="warn">⚖️ เกม Switch เป็นลิขสิทธิ์เชิงพาณิชย์ทั้งหมด — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
+    <div class="warn" data-src="nswpedia">⚖️ เกม Switch เป็นลิขสิทธิ์เชิงพาณิชย์ทั้งหมด — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
   </div>
 
-  <h3>แหล่งที่ 3 — <code>romsfun</code> (romsfun.com)</h3>
-  <div class="card">
+  <h3 data-src="romsfun">แหล่งที่ 3 — <code>romsfun</code> (romsfun.com)</h3>
+  <div class="card" data-src="romsfun">
     <pre><code>curl ".../api/catalog?source=romsfun"
 curl ".../api/games?source=romsfun&amp;console=game-boy-advance&amp;page=2"
 curl ".../api/search?source=romsfun&amp;q=pokemon"
@@ -117,8 +120,8 @@ curl ".../api/resolve?source=romsfun&amp;url=https://romsfun.com/roms/game-boy-a
     <div class="warn">⚖️ ROMs ส่วนใหญ่เป็นลิขสิทธิ์เชิงพาณิชย์ — โปรดใช้เฉพาะที่กฎหมายอนุญาต</div>
   </div>
 
-  <h3>แหล่งที่ 4 — <code>gbdev</code> (Homebrew Hub — เนื้อหาฟรีลิขสิทธิ์)</h3>
-  <div class="card">
+  <h3 data-src="gbdev">แหล่งที่ 4 — <code>gbdev</code> (Homebrew Hub — เนื้อหาฟรีลิขสิทธิ์)</h3>
+  <div class="card" data-src="gbdev">
     <pre><code>curl ".../api/catalog?source=gbdev"
 curl ".../api/games?source=gbdev&amp;console=gb&amp;page=2"
 curl ".../api/search?source=gbdev&amp;q=puzzle"
@@ -272,6 +275,19 @@ document.querySelector(".curl-consoles").textContent = "curl " + BASE + "/api/co
 document.querySelector(".curl-games").textContent = 'curl "' + BASE + '/api/games?console=gameboy-advance&page=1"';
 document.querySelector(".curl-search").textContent = 'curl "' + BASE + '/api/search?q=pokemon"';
 document.querySelector(".curl-resolve").textContent = 'curl "' + BASE + '/api/resolve?url=https://www.romsgames.net/gameboy-advance-rom-pokemon-firered-version/"';
+
+/* ซ่อนหัวข้อ/ตารางของแหล่งที่ deployment ปิดไว้ (โหมดแจกสาธารณะ — ENABLED_SOURCES) */
+const KNOWN_SRC = ["romsgames", "nswpedia", "romsfun", "gbdev"];
+fetch("/api/info").then(r => r.json()).then(d => {
+  const en = (d.sources || []).filter(s => KNOWN_SRC.includes(s));
+  if (!en.length || en.length === KNOWN_SRC.length) return;   // เปิดทุกแหล่ง = ไม่ต้องซ่อนอะไร
+  document.querySelectorAll("[data-src]").forEach(e => { e.hidden = !en.includes(e.dataset.src); });
+  const ss = document.getElementById("srcsub");
+  if (ss && !en.includes("romsgames")) {
+    ss.textContent = "ทุก endpoint หลักรองรับพารามิเตอร์ source — ไม่ใส่ = ใช้แหล่งเริ่มต้นของ deployment นี้ ("
+      + (d.defaultSource || en[0]) + ")";
+  }
+}).catch(() => {});
 </script>
 </div>
 </body>

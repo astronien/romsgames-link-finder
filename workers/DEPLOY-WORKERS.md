@@ -153,8 +153,9 @@ curl "$BASE/api/games?console=gb"            # ตัวแจก: ไม่ใ�
 ```bash
 cd workers
 npx wrangler kv namespace create CONFIG_KV
-#   → ก๊อปค่า id ที่ขึ้นในผลลัพธ์ (แนว: id = "abcd1234...") ไปใส่แทนคำว่า REPLACE_WITH_YOUR_KV_ID
-#     ใน workers/wrangler.toml ให้ครบ 2 จุด: [[kv_namespaces]] บนสุด และ [[env.public.kv_namespaces]]
+#   → ก๊อปค่า id ที่ขึ้นในผลลัพธ์ (แนว: id = "abcd1234...") ไปใส่ใน workers/wrangler.toml
+#     ให้ครบ 2 จุด: [[kv_namespaces]] บนสุด และ [[env.public.kv_namespaces]]
+#     (repo นี้ใส่ id ของ namespace ปัจจุบันไว้ในไฟล์แล้ว — จะเปลี่ยนก็ต่อเมื่อสร้าง namespace เอง)
 #   (wrangler เวอร์ชันเก่า: npx wrangler kv:namespace create CONFIG_KV)
 
 npx wrangler secret put ADMIN_KEY               # คีย์หลังบ้านของตัวส่วนตัว — พิมพ์คีย์ลับ (สตริงยาว ๆ) แล้ว Enter
@@ -181,7 +182,7 @@ curl -X POST "$BASE/api/admin/mode?key=$KEY&mode=auto"     # ล้างค่�
 curl -i "$BASE/api/admin/status?key=ผิด"                   # ต้องตอบ 403
 ```
 
-ข้อผิดพลาดที่เจอบ่อย: ตอบ 403 พร้อมข้อความ "ยังไม่ได้ตั้ง ADMIN_KEY" = ยังไม่ได้รัน `wrangler secret put` · ตอบ 503 "ยังไม่ได้ผูก KV" = ยังไม่ได้สร้าง/ใส่ id ของ CONFIG_KV · deploy แล้ว error ที่บรรทัด `[[kv_namespaces]]` = ยังไม่ได้แทน `REPLACE_WITH_YOUR_KV_ID` ด้วย id จริง
+ข้อผิดพลาดที่เจอบ่อย: ตอบ 403 พร้อมข้อความ "ยังไม่ได้ตั้ง ADMIN_KEY" = ยังไม่ได้รัน `wrangler secret put` · ตอบ 503 "ยังไม่ได้ผูก KV" = ยังไม่ได้สร้าง/ใส่ id ของ CONFIG_KV · deploy แล้ว error ที่บรรทัด `[[kv_namespaces]]` = id ของ CONFIG_KV ใน wrangler.toml ยังไม่ตรงกับ namespace ที่มีใน account นี้
 
 ใช้ deploy แบบ B/C: หลังบ้านต้องผูก binding เองใน Dashboard —
 **KV**: Workers → ตัว Worker → **Settings** → **Bindings** (หรือ Variables) → **Add** → **KV namespace** → Variable name: `CONFIG_KV` · **Secret**: ที่เดียวกัน Add → **Secret** → name: `ADMIN_KEY` ใส่คีย์ลับ (ตั้งแล้ว redeploy อีกครั้งให้ binding มีผล)

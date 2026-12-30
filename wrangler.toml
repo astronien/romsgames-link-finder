@@ -10,6 +10,15 @@ name = "romsgames-api"
 main = "workers/src/index.js"
 compatibility_date = "2025-06-01"
 
+# ---------- เปิด/ปิดแหล่งที่มีลิขสิทธิ์ (ENABLED_SOURCES) ----------
+# รายชื่อแหล่งที่เปิดใช้ คั่นด้วย "," เลือกจาก: romsgames, nswpedia, romsfun, gbdev
+#   • โหมดส่วนตัว/พัฒนา = เปิดทุกแหล่ง (ค่าด้านล่าง)
+#   • โหมดแจกสาธารณะ = เปลี่ยนค่าด้านล่างเป็น "gbdev" แล้ว push (เหลือเฉพาะแหล่งโฮมบริวเผยแพร่ฟรี)
+#     หรือ deploy สองตัวแยกกันด้วยแบบ A: npx wrangler deploy --env public (ดู workers/wrangler.toml)
+# แหล่งที่ปิด: API ตอบ 403 ทันที · หน้าเว็บและหน้าเอกสารซ่อนปุ่ม/หัวข้อของแหล่งนั้นให้เอง
+[vars]
+ENABLED_SOURCES = "romsgames,nswpedia,romsfun,gbdev"
+
 # เสิร์ฟหน้าเว็บ frontend จากโฟลเดอร์ site/ (สำเนาของ index.html + docs.html)
 # request ที่ตรงไฟล์ใน site/ → ส่งไฟล์ให้เลย | request อื่นเช่น /api/* → ส่งต่อให้ Worker จัดการ
 [assets]

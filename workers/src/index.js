@@ -3,6 +3,9 @@
 // และ /api/download + /api/file สตรีมไฟล์ใหญ่ได้ต่อเนื่อง ไม่มี maxDuration ตัดกลางทาง
 // เพราะเราส่ง upstream.body (ReadableStream) ต่อออกไปเฉย ๆ — ไม่ buffer ทั้งไฟล์
 //
+// ระบบเปิด/ปิดแหล่งข้อมูล: env ENABLED_SOURCES = รายชื่อแหล่งที่เปิด คั่นด้วย ","
+//   ไม่ตั้ง = เปิดทุกแหล่ง (โหมดส่วนตัว/พัฒนา) · "gbdev" = โหมดแจกสาธารณะ (เหลือแหล่งฟรี)
+//
 // ตัวอย่างหลัง deploy:
 //   curl https://romsgames-api.<account>.workers.dev/api/ping
 //   curl ".../api/games?console=gameboy-advance&page=1"
@@ -23,6 +26,25 @@ const CORS = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "*",
 };
+
+// ---------------------------------------------------------------- ระบบเปิด/ปิดแหล่ง (ENABLED_SOURCES)
+// env.ENABLED_SOURCES = รายชื่อแหล่งที่เปิดใช้ คั่นด้วย "," เช่น "romsgames,nswpedia,romsfun,gbdev"
+//   • ไม่ตั้งค่า/ค่าว่าง = เปิดทุกแหล่ง (โหมดส่วนตัว/พัฒนา — เห็นรวมแหล่งที่เป็นลิขสิทธิ์เชิงพาณิชย์)
+//   • "gbdev" = โหมดแจกสาธารณะ — เหลือเฉพาะแหล่งโฮมบริวที่ผู้พัฒนาเผยแพร่ฟรี
+//   • ตั้งค่าแต่ไม่มีชื่อที่รู้จักเลย → fail-safe เหลือแค่แหล่งฟรี (กันเผลอเปิดแหล่งลิขสิทธิ์ตอนแจก)
+// แหล่งที่ปิดจะโดนปฏิเสธที่ router เลย (HTTP 403) — บังคับฝั่ง API ไม่ใช่แค่ซ่อนปุ่มในหน้าเว็บ
+// และ /api/ping + /api/info รายงานเฉพาะแหล่งที่เปิด (field sources + defaultSource)
+// เพื่อให้หน้าเว็บ (/) และหน้าเอกสาร (/docs) ซ่อนปุ่ม/หัวข้อของแหล่งที่ปิดให้เอง
+const ALL_SOURCES = ["romsgames", "nswpedia", "romsfun", "gbdev"];
+const FREE_SOURCES = ["gbdev"];   // แหล่งที่แจกต่อสาธารณะได้ (โฮมบริวเผยแพร่ฟรีโดยผู้พัฒนา)
+
+function enabledSources(env) {
+  const raw = ((env && env.ENABLED_SOURCES) || "").trim();
+  if (!raw) return ALL_SOURCES;
+  const want = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const list = ALL_SOURCES.filter((s) => want.includes(s));
+  return list.length ? list : FREE_SOURCES;
+}
 
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
@@ -52,37 +74,59 @@ function errorResponse(e, kind = "page") {
   return json({ error: String(e.message || e) }, 500);
 }
 
-function infoResponse() {
+function infoResponse(enabled) {
+  const endpoints = {
+    "GET /api/ping": "ตรวจสถานะ API (รายงาน sources ที่เปิดใน deployment นี้)",
+    "GET /api/consoles": "รายชื่อหมวดเครื่องเกมทั้งหมด",
+    "GET /api/games?console={slug}&page={n}&q={คำ}": "รายการเกมของหมวด (แบ่งหน้า, กรองด้วย q ได้)",
+    "GET /api/search?q={คำ}": "ค้นหาเกมทั้งเว็บ",
+    "GET /api/lookup?url={หน้า}": "อ่านหน้าเกม/หน้ารวม สรุปเป็น JSON (ยังไม่ดึงลิงก์)",
+    "GET /api/resolve?url={หน้าเกม}|slug={slug}": "ดึงลิงก์ดาวน์โหลดจริงของเกม",
+    "GET /api/download?u={ลิงก์ไฟล์}&name={ชื่อ}": "พร็อกซีดาวน์โหลด (แนบ Referer ให้, รองรับ Range)",
+    "GET /api/catalog": "alias ของ /api/consoles",
+    "GET /api/link?url={หน้าเกม}": "alias ของ /api/resolve (url เท่านั้น)",
+    "GET /api/file?u={ลิงก์ไฟล์}": "alias ของ /api/download",
+  };
+  if (enabled.includes("nswpedia")) {
+    endpoints["GET /api/…?source=nswpedia"] =
+      "ใช้ nswpedia.com (Switch) เป็นแหล่ง — catalog/games/search/lookup/resolve รองรับหมด";
+  }
+  if (enabled.includes("romsfun")) {
+    endpoints["GET /api/…?source=romsfun"] =
+      "ใช้ romsfun.com (66 เครื่อง) เป็นแหล่ง — resolve คืนลิงก์ CDN ตรง + files= จำกัดจำนวนไฟล์ (1-15)";
+  }
+  if (enabled.includes("gbdev")) {
+    endpoints["GET /api/…?source=gbdev"] =
+      "ใช้ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — console= all|gb|gbc|gba|nes, q= ค้นฝั่งเซิร์ฟเวอร์, ไฟล์โหลดตรงหรือผ่าน /api/download ก็ได้";
+  }
+  const notes = [
+    "ลิงก์ไฟล์มีอายุจำกัดหลายชั่วโมง หมดอายุให้ resolve ใหม่",
+    "เปิด CORS ทุก endpoint: Access-Control-Allow-Origin: *",
+    "บน Workers สตรีมไฟล์ใหญ่ได้ต่อเนื่อง — ไม่มี timeout ตัดกลางทางแบบ serverless",
+    `deployment นี้เปิดแหล่ง: ${enabled.join(", ")} — แหล่งเริ่มต้นคือ '${enabled[0]}' (ไม่ใส่ ?source= จะใช้ตัวนี้)`,
+  ];
+  if (enabled.includes("romsgames")) {
+    notes.push("source=romsgames (ค่าเริ่มต้น): ไฟล์ต้องโหลดผ่าน /api/download (เว็บต้นทางบังคับ header Referer)");
+  }
+  if (enabled.includes("nswpedia")) {
+    notes.push("source=nswpedia: ไฟล์โฮสต์บน 1fichier — resolve คืนลิงก์ตรงต่อไฟล์ (ไม่ผ่าน /api/download) เปิดโหลดเองตามกติกา 1fichier");
+  }
+  if (enabled.includes("romsfun")) {
+    notes.push("source=romsfun: resolve คืนลิงก์เซ็น CDN (~24 ชม.) ต่อไฟล์ — โหลดตรงได้หรือผ่าน /api/download (สตรีม+Range) ก็ได้");
+  }
+  if (enabled.includes("gbdev")) {
+    notes.push("source=gbdev: เนื้อหาเป็นโฮมบริวที่ผู้พัฒนาเผยแพร่ฟรีเอง (ไม่มี ROM เชิงพาณิชย์) ไฟล์บน raw.githubusercontent.com — ไม่บังคับ Referer");
+  }
   return json({
     app: "rom-catalog",
     version: "1.0.0",
     runtime: "cloudflare-workers",
     source: "https://www.romsgames.net",
     docs: "/docs",
-    endpoints: {
-      "GET /api/ping": "ตรวจสถานะ API",
-      "GET /api/consoles": "รายชื่อหมวดเครื่องเกมทั้งหมด",
-      "GET /api/games?console={slug}&page={n}&q={คำ}": "รายการเกมของหมวด (แบ่งหน้า, กรองด้วย q ได้)",
-      "GET /api/search?q={คำ}": "ค้นหาเกมทั้งเว็บ",
-      "GET /api/lookup?url={หน้า}": "อ่านหน้าเกม/หน้ารวม สรุปเป็น JSON (ยังไม่ดึงลิงก์)",
-      "GET /api/resolve?url={หน้าเกม}|slug={slug}": "ดึงลิงก์ดาวน์โหลดจริงของเกม",
-      "GET /api/download?u={ลิงก์ไฟล์}&name={ชื่อ}": "พร็อกซีดาวน์โหลด (แนบ Referer ให้, รองรับ Range)",
-      "GET /api/catalog": "alias ของ /api/consoles",
-      "GET /api/link?url={หน้าเกม}": "alias ของ /api/resolve (url เท่านั้น)",
-      "GET /api/file?u={ลิงก์ไฟล์}": "alias ของ /api/download",
-      "GET /api/…?source=nswpedia": "ใช้ nswpedia.com (Switch) เป็นแหล่ง — catalog/games/search/lookup/resolve รองรับหมด",
-      "GET /api/…?source=romsfun": "ใช้ romsfun.com (66 เครื่อง) เป็นแหล่ง — resolve คืนลิงก์ CDN ตรง + files= จำกัดจำนวนไฟล์ (1-15)",
-      "GET /api/…?source=gbdev": "ใช้ Homebrew Hub (โฮมบริว GB/GBC/GBA/NES เผยแพร่ฟรี) — console= all|gb|gbc|gba|nes, q= ค้นฝั่งเซิร์ฟเวอร์, ไฟล์โหลดตรงหรือผ่าน /api/download ก็ได้",
-    },
-    notes: [
-      "ลิงก์ไฟล์มีอายุจำกัดหลายชั่วโมง หมดอายุให้ resolve ใหม่",
-      "ไฟล์ต้องโหลดผ่าน /api/download (เว็บต้นทางบังคับ header Referer)",
-      "เปิด CORS ทุก endpoint: Access-Control-Allow-Origin: *",
-      "บน Workers สตรีมไฟล์ใหญ่ได้ต่อเนื่อง — ไม่มี timeout ตัดกลางทางแบบ serverless",
-      "source=nswpedia: ไฟล์โฮสต์บน 1fichier — resolve คืนลิงก์ตรงต่อไฟล์ (ไม่ผ่าน /api/download) เปิดโหลดเองตามกติกา 1fichier",
-      "source=romsfun: resolve คืนลิงก์เซ็น CDN (~24 ชม.) ต่อไฟล์ — โหลดตรงได้หรือผ่าน /api/download (สตรีม+Range) ก็ได้",
-      "source=gbdev: เนื้อหาเป็นโฮมบริวที่ผู้พัฒนาเผยแพร่ฟรีเอง (ไม่มี ROM เชิงพาณิชย์) ไฟล์บน raw.githubusercontent.com — ไม่บังคับ Referer",
-    ],
+    sources: enabled,
+    defaultSource: enabled[0],
+    endpoints,
+    notes,
   });
 }
 
@@ -364,7 +408,7 @@ async function handleFile(request, qs, opts = {}) {
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS });
     }
@@ -376,10 +420,21 @@ export default {
     // แล้วค่อยตัด trailing slash — ทำให้ //api/ping และ /api/ping/ ตอบเหมือน /api/ping ไม่ติด 404
     let p = pathname.replace(/\/{2,}/g, "/");
     if (p.length > 1) p = p.replace(/\/+$/, "");
-    // เลือกแหล่งข้อมูล: romsgames (ค่าเริ่มต้น) หรือ nswpedia / romsfun / gbdev — source อื่นปฏิเสธทันที
-    const source = (searchParams.get("source") || "romsgames").trim().toLowerCase();
-    if (source !== "romsgames" && source !== "nswpedia" && source !== "romsfun" && source !== "gbdev") {
-      return json({ error: `source '${source}' ไม่รู้จัก — รองรับ: romsgames, nswpedia, romsfun, gbdev` }, 400);
+    // เลือกแหล่งข้อมูล — เฉพาะแหล่งที่ deployment นี้เปิด (env ENABLED_SOURCES)
+    // ไม่ใส่ ?source= = ใช้แหล่งเริ่มต้นคือตัวแรกของรายการที่เปิด (ส่วนตัว: romsgames · ตัวแจก: gbdev)
+    const enabled = enabledSources(env);
+    const source = (searchParams.get("source") || "").trim().toLowerCase() || enabled[0];
+    if (!ALL_SOURCES.includes(source)) {
+      return json({
+        error: `source '${source}' ไม่รู้จัก — รองรับ: ${ALL_SOURCES.join(", ")}`,
+        sources: enabled,
+      }, 400);
+    }
+    if (!enabled.includes(source)) {
+      return json({
+        error: `แหล่ง '${source}' ปิดใช้งานใน deployment นี้ (ENABLED_SOURCES) — แหล่งที่เปิด: ${enabled.join(", ")}`,
+        sources: enabled,
+      }, 403);
     }
     try {
       switch (p) {
@@ -387,10 +442,10 @@ export default {
         case "/docs":
         case "/api":
         case "/api/info":
-          return infoResponse();
+          return infoResponse(enabled);
         case "/api/ping":
           return json({ ok: true, app: "rom-catalog", version: "1.0.0", docs: "/docs",
-            sources: ["romsgames", "nswpedia", "romsfun", "gbdev"] });
+            sources: enabled, defaultSource: enabled[0] });
         case "/api/consoles":
         case "/api/catalog":
           return json(source === "nswpedia" ? await nsw.fetchGenres()

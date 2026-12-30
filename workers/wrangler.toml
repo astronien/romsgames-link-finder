@@ -7,8 +7,27 @@ compatibility_date = "2025-06-01"
 # ถ้าอยากเปลี่ยนชื่อ subdomain ให้แก้ name ด้านบน
 # URL หลัง deploy: https://<name>.<account>.workers.dev
 
+# ---------- เปิด/ปิดแหล่งที่มีลิขสิทธิ์ (ENABLED_SOURCES) ----------
+# รายชื่อแหล่งที่เปิดใช้ คั่นด้วย "," เลือกจาก: romsgames, nswpedia, romsfun, gbdev
+#   • โหมดส่วนตัว/พัฒนา = เปิดทุกแหล่ง (ค่าด้านล่าง) — เห็นรวมแหล่งที่เป็นลิขสิทธิ์เชิงพาณิชย์
+#   • โหมดแจกสาธารณะ = deploy ตัวที่สองด้วย `npx wrangler deploy --env public`
+#     (ตัวแยกชื่อ romsgames-api-public เห็นเฉพาะแหล่งฟรี gbdev ตาม [env.public] ด้านล่าง)
+# แหล่งที่ปิด: API ตอบ 403 ทันที · /api/ping กับ /api/info รายงานเฉพาะแหล่งที่เปิด
+# · หน้าเว็บ (/) และหน้าเอกสาร (/docs) ซ่อนปุ่ม/หัวข้อของแหล่งที่ปิดให้เอง
+[vars]
+ENABLED_SOURCES = "romsgames,nswpedia,romsfun,gbdev"
+
+# deploy ตัวแจกสาธารณะ (แหล่งฟรีเท่านั้น): npx wrangler deploy --env public
+# URL ตัวแจก: https://romsgames-api-public.<account>.workers.dev
+[env.public]
+name = "romsgames-api-public"
+
+[env.public.vars]
+ENABLED_SOURCES = "gbdev"
+
 # เสิร์ฟหน้าเว็บ frontend ด้วย: ไฟล์อยู่ที่ site/ ใน root ของ repo (มองจากโฟลเดอร์ workers/ = ../site)
 # request ที่ตรงไฟล์ → เสิร์ฟไฟล์เลย | request อื่นเช่น /api/* → ส่งต่อให้ Worker จัดการ
+# (หมายเหตุ: [assets] ใช้ร่วมกันทุก environment รวมถึง env.public)
 [assets]
 directory = "../site"
 not_found_handling = "none"

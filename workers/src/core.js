@@ -94,7 +94,7 @@ export async function httpGetText(url) {
 // ---------------------------------------------------------------- unescape HTML
 const _named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
 export function htmlUnescape(s) {
-  return String(s).replace(/&(#[x]?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
+  return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
     if (ent[0] === "#") {
       const code = (ent[1] === "x" || ent[1] === "X")
         ? parseInt(ent.slice(2), 16)
@@ -121,7 +121,7 @@ export const RE_CARD_ALT = /alt="([^"]*)"/;
 export const RE_CONSOLE_CARD = new RegExp(
   'href="/roms/([a-z0-9-]+)/"[^>]*>' +
   '(?:(?:(?!<a )[\\s\\S])*?<img src="([^"]+)"[^>]*alt="([^"]*)")?' +
-  '(?:(?!<a )[\\s\\S])*?<div[^>]*>\\s*([^<]+?)\\s*<\\/div>\\s*<div[^>]*>([\\d,]+) Games<\\/div>',
+  '(?:(?!<a )[\\s\\S])*?<div[^>]*>\\s*([^<]+?)\\s*</div>\\s*<div[^>]*>([\\d,]+) Games</div>',
   "g",
 );
 

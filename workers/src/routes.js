@@ -1,4 +1,4 @@
-// routes.js — handler ของทุก endpoint (แยกออกจาก index.js): handler ดีฟอลต์ของ romsgames.net
+// routes.js — handler ของทุก endpoint (แยกออกจาก index.js): handler ดีฟอลต์ของแหล่ง romsgames
 // และ handler ของแหล่งอื่น (nswpedia/romsfun/gbdev) + handleFile (พร็อกซีสตรีมดาวน์โหลด)
 // router ที่เลือกใช้ handler เหล่านี้อยู่ใน index.js — โยน error ขึ้นไปให้ errorGuard จับแล้วเปลี่ยนเป็น JSON ให้เอง
 import {

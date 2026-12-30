@@ -3,8 +3,9 @@
 //
 // กลไกสำคัญ (เหมือนต้นฉบับ Python):
 //   - ลิงก์ไฟล์จริงได้จากการ POST ไปที่ {หน้าเกม}/?download (body: mediaId=...)
-//   - เซิร์ฟเวอร์ไฟล์ (static.romsgames.net) บังคับว่า request ต้องมี header Referer
-//     open_file_stream() จึงแนบ Referer ให้เสมอ
+//   - เซิร์ฟเวอร์ไฟล์ของเว็บต้นทางบังคับว่า request ต้องมี header Referer
+//     open_file_stream() จึงแนบ Referer ให้เสมอ (คำขอหน้าเว็บ/ค้นหา/ขอลิงก์ก็แนบให้ด้วย
+//     เพื่อให้ทราฟฟิกสมจริงเหมือนเปิดเว็บในเบราว์เซอร์ปกติ)
 //   - cache ผล 15 นาที (Map ระดับ isolate) + หน่วง 300ms/คำขอ เพื่อความสุภาพต่อเว็บต้นทาง
 //
 // ข้อดีบน Workers: การส่ง response.body ต่อจาก fetch ของ upstream เป็น streaming
@@ -84,6 +85,7 @@ export async function httpGetText(url) {
       "User-Agent": UA,
       "Accept-Language": "en-US,en;q=0.9",
       "Accept": "text/html,application/xhtml+xml",
+      "Referer": BASE + "/",   // แนบ Referer ให้หน้าเว็บ/ค้นหาด้วย เหมือนเปิดจากหน้าแรกของเว็บจริง
     },
     redirect: "follow",
   });
@@ -260,6 +262,7 @@ export async function getDownloadLink(pageUrl, mediaId) {
       "Accept-Language": "en-US,en;q=0.9",
       "Accept": "application/json",
       "Content-Type": "application/x-www-form-urlencoded",
+      "Referer": pageUrl,   // เหมือนกดปุ่มดาวน์โหลดจากหน้าเกมจริงในเบราว์เซอร์
     },
     body: new URLSearchParams({ mediaId: String(mediaId) }).toString(),
   });

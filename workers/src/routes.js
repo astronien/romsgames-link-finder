@@ -1,0 +1,296 @@
+// routes.js — handler ของทุก endpoint (แยกออกจาก index.js): handler ดีฟอลต์ของ romsgames.net
+// และ handler ของแหล่งอื่น (nswpedia/romsfun/gbdev) + handleFile (พร็อกซีสตรีมดาวน์โหลด)
+// router ที่เลือกใช้ handler เหล่านี้อยู่ใน index.js — โยน error ขึ้นไปให้ errorGuard จับแล้วเปลี่ยนเป็น JSON ให้เอง
+import {
+  BASE, fetchPage, fetchSearch, getDownloadLink,
+  openFileStream, isRomsUrl, UpstreamHTTPError,
+} from "./core.js";
+import { CORS, json } from "./shared.js";
+import * as nsw from "./sources/nswpedia.js";
+import * as rf from "./sources/romsfun.js";
+import * as hh from "./sources/gbdev.js";
+
+async function handleGames(qs) {
+  const slug = (qs.get("console") || "").trim();
+  if (!/^[a-z0-9-]{2,60}$/.test(slug)) {
+    return json({ error: "ต้องระบุ console=slug (ดูรายชื่อจาก /api/consoles)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim().toLowerCase();
+  let data;
+  try {
+    data = await fetchPage(`${BASE}/roms/${slug}/?page=${page}&sort=popularity`);
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError && e.status === 404) {
+      return json({ error: `ไม่พบหมวดเครื่อง '${slug}' (HTTP 404)` }, 404);
+    }
+    throw e;
+  }
+  if (q) {
+    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
+    data = { ...data, games, filtered_by: q };
+  }
+  return json(data);
+}
+
+async function handleSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?q=pokemon" }, 400);
+  }
+  return json(await fetchSearch(q));
+}
+
+async function handleLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!isRomsUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
+  }
+  return json(await fetchPage(url));
+}
+
+async function handleResolve(qs, allowSlug) {
+  let url = (qs.get("url") || "").trim();
+  let slug = (qs.get("slug") || "").trim();
+  if (allowSlug) {
+    if (url && !url.startsWith("http")) {
+      slug = url;      // ยอมรับค่าเดียวผ่าน url= ด้วย
+      url = "";
+    }
+    if (!url && slug) {
+      if (!/^[a-z0-9-]{2,120}$/.test(slug)) {
+        return json({ error: "รูปแบบ slug ไม่ถูกต้อง" }, 400);
+      }
+      url = `${BASE}/${slug}/`;
+    }
+    if (!url) {
+      return json({ error: "ต้องระบุ url= หรือ slug= ของหน้าเกม" }, 400);
+    }
+  } else if (!url) {
+    // /api/link (เหมือน link.py): url ว่าง = ผ่านเข้าเงื่อนไข is_roms_url ไม่ผ่าน
+    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
+  }
+  if (!isRomsUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ romsgames.net" }, 400);
+  }
+  const page = await fetchPage(url);
+  if (page.mode !== "game") {
+    return json({
+      error: allowSlug
+        ? "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม — ใช้ /api/games สำหรับหน้ารวม"
+        : "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม",
+    }, 400);
+  }
+  const midRaw = (qs.get("mediaId") || "").trim();
+  const mid = /^\d+$/.test(midRaw) ? parseInt(midRaw, 10) : page.mediaId;
+  const link = await getDownloadLink(page.url, mid);
+  return json({ ...page, link });
+}
+
+// ---------------------------------------------------------------- nswpedia handlers
+async function handleNswGames(qs) {
+  const genre = (qs.get("console") || "all").trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,40}$/.test(genre)) {
+    return json({ error: "console= ต้องเป็น genre หรือ 'all' (ดูรายการจาก /api/catalog?source=nswpedia)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim().toLowerCase();
+  let data;
+  try {
+    data = await nsw.fetchGames({ genre: genre === "all" ? "" : genre, page });
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError && e.status === 404) {
+      return json({ error: `ไม่พบหมวด '${genre}' (HTTP 404)` }, 404);
+    }
+    throw e;
+  }
+  if (q) {
+    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
+    data = { ...data, games, filtered_by: q };
+  }
+  return json(data);
+}
+
+async function handleNswSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=nswpedia&q=pokemon" }, 400);
+  }
+  return json(await nsw.fetchSearch(q));
+}
+
+async function handleNswLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!nsw.isNswUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ nswpedia.com" }, 400);
+  }
+  return json(await nsw.fetchPage(url));
+}
+
+async function handleNswResolve(qs) {
+  const url = (qs.get("url") || "").trim();
+  const slug = (qs.get("slug") || "").trim();
+  const input = url || slug;
+  if (!input) {
+    return json({ error: "ต้องระบุ url= (หน้าเกม/หน้าดาวน์โหลด) หรือ slug= เช่น rain-world-10023" }, 400);
+  }
+  try {
+    return json(await nsw.resolve(input));
+  } catch (e) {
+    // input ไม่ถูกต้อง → 400 | network/upstream → ส่งต่อให้ errorGuard (502)
+    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+function handleNswDownloadNotAllowed() {
+  return json({
+    error: "ไฟล์ของ nswpedia โฮสต์บน 1fichier — ไม่ผ่านพร็อกซีนี้ ให้เปิดลิงก์ตรงจาก "
+      + "/api/resolve?source=nswpedia (โหมดฟรีของ 1fichier มีเวลารอ/โหลดทีละไฟล์ตามกติกาผู้ให้บริการ)",
+  }, 400);
+}
+
+// ---------------------------------------------------------------- romsfun handlers
+async function handleRfGames(qs) {
+  const slug = (qs.get("console") || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,60}$/.test(slug)) {
+    return json({ error: "ต้องระบุ console=slug (ดูรายชื่อจาก /api/consoles?source=romsfun)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim().toLowerCase();
+  let data;
+  try {
+    data = await rf.fetchGames({ console: slug, page });
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError && e.status === 404) {
+      return json({ error: `ไม่พบหมวดเครื่อง '${slug}' (HTTP 404)` }, 404);
+    }
+    throw e;
+  }
+  if (q) {
+    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
+    data = { ...data, games, filtered_by: q };
+  }
+  return json(data);
+}
+
+async function handleRfSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=romsfun&q=pokemon" }, 400);
+  }
+  return json(await rf.fetchSearch(q));
+}
+
+async function handleRfLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!rf.isRomsfunUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ romsfun.com" }, 400);
+  }
+  return json(await rf.fetchPage(url));
+}
+
+async function handleRfResolve(qs) {
+  const url = (qs.get("url") || "").trim();
+  const slug = (qs.get("slug") || "").trim();
+  const input = url || slug;
+  if (!input) {
+    return json({ error: "ต้องระบุ url= (หน้าเกม/หน้าดาวน์โหลด) หรือ slug= เช่น zoids-saga-34547" }, 400);
+  }
+  try {
+    const limit = parseInt((qs.get("files") || "").trim(), 10) || 10;
+    return json(await rf.resolve(input, { limit }));
+  } catch (e) {
+    // input ไม่ถูกต้อง → 400 | network/upstream → ส่งต่อให้ errorGuard (502)
+    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+// ---------------------------------------------------------------- gbdev (Homebrew Hub) handlers
+async function handleHhGames(qs) {
+  const consoleSlug = (qs.get("console") || "all").trim().toLowerCase();
+  if (!/^(all|gb|gbc|gba|nes)$/.test(consoleSlug)) {
+    return json({ error: "console= ต้องเป็น all, gb, gbc, gba หรือ nes (ดูรายชื่อจาก /api/catalog?source=gbdev)" }, 400);
+  }
+  let page = parseInt(qs.get("page") || "1", 10);
+  if (!Number.isFinite(page)) page = 1;
+  page = Math.max(1, Math.min(page, 500));
+  const q = (qs.get("q") || "").trim();
+  return json(await hh.fetchGames({ console: consoleSlug, page, q }));   // q ส่งค้นฝั่งเซิร์ฟเวอร์
+}
+
+async function handleHhSearch(qs) {
+  const q = (qs.get("q") || "").trim().slice(0, 80);
+  if (!q) {
+    return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?source=gbdev&q=puzzle" }, 400);
+  }
+  return json(await hh.fetchSearch(q));
+}
+
+async function handleHhLookup(qs) {
+  const url = (qs.get("url") || "").trim();
+  if (!url) {
+    return json({ error: "ต้องระบุ url= เช่น https://hh.gbdev.io/entry/adjustris หรือใช้ slug= กับ /api/resolve" }, 400);
+  }
+  if (!hh.isHhUrl(url)) {
+    return json({ error: "รองรับเฉพาะ URL ของ Homebrew Hub (hh.gbdev.io / hh3.gbdev.io)" }, 400);
+  }
+  try {
+    return json(await hh.fetchPage(url));
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError || e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+async function handleHhResolve(qs) {
+  const url = (qs.get("url") || "").trim();
+  const slug = (qs.get("slug") || "").trim();
+  const input = url || slug;
+  if (!input) {
+    return json({ error: "ต้องระบุ url= (หน้าเกม Homebrew Hub) หรือ slug= เช่น adjustris" }, 400);
+  }
+  const limit = parseInt((qs.get("files") || "").trim(), 10) || 10;
+  try {
+    return json(await hh.resolve(input, { limit }));
+  } catch (e) {
+    if (e instanceof UpstreamHTTPError) {
+      if (e.status === 404) return json({ error: `ไม่พบเกม slug '${input}' ใน Homebrew Hub (HTTP 404)` }, 404);
+      throw e;
+    }
+    if (e instanceof TypeError) throw e;
+    return json({ error: e.message }, 400);
+  }
+}
+
+async function handleFile(request, qs, opts = {}) {
+  const fileUrl = (qs.get("u") || "").trim();
+  const name = (qs.get("name") || "").trim();
+  const upstream = await openFileStream(fileUrl, request.headers.get("Range"), opts);
+  const headers = { ...CORS };
+  for (const k of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]) {
+    const v = upstream.headers.get(k);
+    if (v) headers[k] = v;
+  }
+  const fname = name || "rom.zip";
+  const safe = fname.replace(/[^A-Za-z0-9._ ()\-\[\]]/g, "_");
+  headers["Content-Disposition"] =
+    `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(fname)}`;
+  // ส่ง upstream.body ต่อออกไปเฉย ๆ = streaming แท้ ไม่กิน RAM ต่อไบต์
+  return new Response(upstream.body, { status: upstream.status, headers });
+}
+
+export {
+  handleGames, handleSearch, handleLookup, handleResolve,
+  handleNswGames, handleNswSearch, handleNswLookup, handleNswResolve, handleNswDownloadNotAllowed,
+  handleRfGames, handleRfSearch, handleRfLookup, handleRfResolve,
+  handleHhGames, handleHhSearch, handleHhLookup, handleHhResolve,
+  handleFile,
+};

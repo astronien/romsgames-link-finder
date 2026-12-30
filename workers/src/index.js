@@ -9,18 +9,18 @@
 //   เก็บโหมดใน KV (binding CONFIG_KV) · ป้องกันด้วย secret ADMIN_KEY · ไม่ตั้งคีย์ = หลังบ้านปิดอัตโนมัติ
 //   โหมดที่เลือกถูกตัดกับรายการฐานของ deployment เสมอ — ตัวแจก (config ฐาน gbdev) เปิดแหล่งลิขสิทธิ์ไม่ได้เด็ดขาด
 //
-// ไฟล์โค้ดแบ่งเป็น 4 โมดูล (เดิมรวมอยู่ใน index.js ไฟล์เดียว เลิกใช้แล้วเพราะไฟล์ใหญ่เกิน):
+// ไฟล์โค้ดแบ่งเป็น 5 โมดูล (เดิมรวมอยู่ใน index.js ไฟล์เดียว เลิกใช้แล้วเพราะไฟล์ใหญ่เกิน):
 //   shared.js  = CORS + ค่าคงที่แหล่ง + enabledSources(env) + json()
 //   admin.js   = หลังบ้าน /admin ทั้งระบบ (โหมดจาก KV + ADMIN_KEY + หน้าปุ่ม)
-//   routes.js  = handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download)
+//   dlstore.js = ลิงก์ดาวน์โหลดแบบไม่เปิดเผย URL ต้นทาง (ฝังลิงก์จริงใน KV → คืน /api/dl/<รหัส>)
+//   routes.js  = handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download/dl)
 //   index.js   = router dispatch + errorResponse + /api/info (ไฟล์นี้)
 //
 // ตัวอย่างหลัง deploy:
 //   curl https://romsgames-api.<account>.workers.dev/api/ping
 //   curl ".../api/games?console=gameboy-advance&page=1"
-//   curl ".../api/resolve?slug=<slug>"
-//   curl -L ".../api/download?u=<ลิงก์ไฟล์>&name=game.zip" -o game.zip
-//         -H "Range: bytes=0-999999"
+//   curl ".../api/resolve?slug=<slug>"        ← ได้ link.download_url พร้อมโหลดทันที
+//   curl -L -o game.zip "<ค่า link.download_url>"   ← ไม่ต้องตั้ง header เอง ระบบแนบให้หมด
 
 import { fetchConsoles, UpstreamHTTPError, InvalidFileLinkError } from "./core.js";
 import { CORS, json, ALL_SOURCES, enabledSources } from "./shared.js";
@@ -30,8 +30,10 @@ import {
   handleNswGames, handleNswSearch, handleNswLookup, handleNswResolve, handleNswDownloadNotAllowed,
   handleRfGames, handleRfSearch, handleRfLookup, handleRfResolve,
   handleHhGames, handleHhSearch, handleHhLookup, handleHhResolve,
+  handleDl, fileOptsFor,
   handleFile,
 } from "./routes.js";
+import { selfDownloadRedirect } from "./dlstore.js";
 import * as nsw from "./sources/nswpedia.js";
 import * as rf from "./sources/romsfun.js";
 import * as hh from "./sources/gbdev.js";
@@ -64,7 +66,8 @@ function infoResponse(enabled, adminEnabled) {
     "GET /api/games?console={slug}&page={n}&q={คำ}": "รายการเกมของหมวด (แบ่งหน้า, กรองด้วย q ได้)",
     "GET /api/search?q={คำ}": "ค้นหาเกมทั้งเว็บ",
     "GET /api/lookup?url={หน้า}": "อ่านหน้าเกม/หน้ารวม สรุปเป็น JSON (ยังไม่ดึงลิงก์)",
-    "GET /api/resolve?url={หน้าเกม}|slug={slug}": "ดึงลิงก์ดาวน์โหลดจริงของเกม",
+    "GET /api/resolve?url={หน้าเกม}|slug={slug}": "ดึงลิงก์ดาวน์โหลดพร้อมใช้ (link.download_url) — กดโหลดได้เลย ระบบแนบ header ที่จำเป็นให้เอง",
+    "GET /api/dl/{รหัส}": "ดาวน์โหลดจากลิงก์ที่ /api/resolve สร้างให้ (แนบ header ให้อัตโนมัติ, รองรับ Range, อายุ ~6 ชม.)",
     "GET /api/download?u={ลิงก์ไฟล์}&name={ชื่อ}": "พร็อกซีดาวน์โหลด (แนบ Referer ให้, รองรับ Range)",
     "GET /api/catalog": "alias ของ /api/consoles",
     "GET /api/link?url={หน้าเกม}": "alias ของ /api/resolve (url เท่านั้น)",
@@ -94,7 +97,8 @@ function infoResponse(enabled, adminEnabled) {
     `deployment นี้เปิดแหล่ง: ${enabled.join(", ")} — แหล่งเริ่มต้นคือ '${enabled[0]}' (ไม่ใส่ ?source= จะใช้ตัวนี้)`,
   ];
   if (enabled.includes("romsgames")) {
-    notes.push("source=romsgames (ค่าเริ่มต้น): ไฟล์ต้องโหลดผ่าน /api/download (เว็บต้นทางบังคับ header Referer)");
+    notes.push("source=romsgames (ค่าเริ่มต้น): resolve คืน link.download_url พร้อมโหลดทันทีผ่านเซิร์ฟเวอร์นี้ (แนบ header ที่โฮสต์ไฟล์บังคับให้เอง, รองรับ Range, อายุ ~6 ชม. — หมดอายุ resolve ใหม่)");
+    notes.push("หน้าเกม/หมวดของ romsgames ถูกอ้างแบบ path ตัดโดเมนออก (เช่น url=\"/gameboy-advance-rom-x/\") — เรียกกลับด้วย resolve?url=… หรือ slug=… ได้เท่ากัน และ response ไม่เปิดเผยโดเมนไฟล์ต้นทาง");
   }
   if (enabled.includes("nswpedia")) {
     notes.push("source=nswpedia: ไฟล์โฮสต์บน 1fichier — resolve คืนลิงก์ตรงต่อไฟล์ (ไม่ผ่าน /api/download) เปิดโหลดเองตามกติกา 1fichier");
@@ -110,7 +114,7 @@ function infoResponse(enabled, adminEnabled) {
   }
   return json({
     app: "rom-catalog",
-    version: "1.1.0",
+    version: "1.2.0",
     runtime: "cloudflare-workers",
     source: "internal",
     docs: "/docs",
@@ -163,6 +167,10 @@ export default {
       }, 403);
     }
     try {
+      // ลิงก์ดาวน์โหลดแบบไม่เปิดเผยต้นทาง ที่ /api/resolve สร้างให้ (ดู dlstore.js)
+      if (p.startsWith("/api/dl/")) {
+        return await errorGuard(handleDl(request, env, p.slice("/api/dl/".length), enabled), "file");
+      }
       switch (p) {
         case "/":
         case "/docs":
@@ -170,7 +178,7 @@ export default {
         case "/api/info":
           return infoResponse(enabled, adminEnabled);
         case "/api/ping":
-          return json({ ok: true, app: "rom-catalog", version: "1.1.0", docs: "/docs",
+          return json({ ok: true, app: "rom-catalog", version: "1.2.0", docs: "/docs",
             sources: enabled, defaultSource: enabled[0] });
         case "/api/consoles":
         case "/api/catalog":
@@ -207,23 +215,15 @@ export default {
               ? handleRfResolve(searchParams)
             : source === "gbdev"
               ? handleHhResolve(searchParams)
-            : handleResolve(searchParams, p === "/api/resolve"), "page");
+            : handleResolve(request, env, searchParams), "page");
         case "/api/download":
-        case "/api/file":
+        case "/api/file": {
           if (source === "nswpedia") return handleNswDownloadNotAllowed();
-          if (source === "romsfun") {
-            return await errorGuard(handleFile(request, searchParams, {
-              allowedHosts: rf.RF_FILE_HOSTS,
-              referer: rf.RF_BASE + "/",
-            }), "file");
-          }
-          if (source === "gbdev") {
-            return await errorGuard(handleFile(request, searchParams, {
-              allowedHosts: hh.HH_FILE_HOSTS,
-              referer: null,   // GitHub ไม่บังคับ Referer — ไม่ต้องแนบ
-            }), "file");
-          }
-          return await errorGuard(handleFile(request, searchParams), "file");
+          // u= ที่ชี้กลับมาที่ /api/dl/<รหัส> ของเซิร์ฟเวอร์นี้เอง (integration เก่าห่อลิงก์ซ้ำ) → พาไปลิงก์จริง
+          const redir = selfDownloadRedirect(request, (searchParams.get("u") || "").trim());
+          if (redir) return redir;
+          return await errorGuard(handleFile(request, searchParams, fileOptsFor(source)), "file");
+        }
         default:
           if (p.startsWith("/api/")) {
             return json({ error: `endpoint '${p}' ไม่รู้จัก — ดูรายการที่ /api/info` }, 404);

@@ -6,6 +6,7 @@ import {
   openFileStream, isRomsUrl, UpstreamHTTPError,
 } from "./core.js";
 import { CORS, json } from "./shared.js";
+import { makeDownloadLink, getDownloadRef } from "./dlstore.js";
 import * as nsw from "./sources/nswpedia.js";
 import * as rf from "./sources/romsfun.js";
 import * as hh from "./sources/gbdev.js";
@@ -51,26 +52,24 @@ async function handleLookup(qs) {
   return json(await fetchPage(url));
 }
 
-async function handleResolve(qs, allowSlug) {
+async function handleResolve(request, env, qs) {
+  // รับได้ทั้ง URL เต็ม, slug เปล่า (เช่น gameboy-advance-rom-x) และ path แบบ relative
+  // (เช่น /gameboy-advance-rom-x/) เพราะ response ของ API อ้างหน้าเกมเป็น path ตัดโดเมนออกแล้ว
   let url = (qs.get("url") || "").trim();
   let slug = (qs.get("slug") || "").trim();
-  if (allowSlug) {
-    if (url && !url.startsWith("http")) {
-      slug = url;      // ยอมรับค่าเดียวผ่าน url= ด้วย
-      url = "";
+  if (url && !url.startsWith("http")) {
+    slug = url.replace(/^\/+|\/+$/g, "");   // ยอมรับค่าเดียวผ่าน url= ด้วย (เช่น url=/slug/)
+    url = "";
+  }
+  if (slug) slug = slug.replace(/^\/+|\/+$/g, "");
+  if (!url && slug) {
+    if (!/^[a-z0-9-]{2,120}$/.test(slug)) {
+      return json({ error: "รูปแบบ slug ไม่ถูกต้อง" }, 400);
     }
-    if (!url && slug) {
-      if (!/^[a-z0-9-]{2,120}$/.test(slug)) {
-        return json({ error: "รูปแบบ slug ไม่ถูกต้อง" }, 400);
-      }
-      url = `${BASE}/${slug}/`;
-    }
-    if (!url) {
-      return json({ error: "ต้องระบุ url= หรือ slug= ของหน้าเกม" }, 400);
-    }
-  } else if (!url) {
-    // /api/link (เหมือน link.py): url ว่าง = ผ่านเข้าเงื่อนไข is_roms_url ไม่ผ่าน
-    return json({ error: "รองรับเฉพาะ URL ของแหล่งเริ่มต้นที่ deployment นี้เปิดใช้" }, 400);
+    url = `${BASE}/${slug}/`;
+  }
+  if (!url) {
+    return json({ error: "ต้องระบุ url= หรือ slug= ของหน้าเกม" }, 400);
   }
   if (!isRomsUrl(url)) {
     return json({ error: "รองรับเฉพาะ URL ของแหล่งเริ่มต้นที่ deployment นี้เปิดใช้" }, 400);
@@ -78,15 +77,21 @@ async function handleResolve(qs, allowSlug) {
   const page = await fetchPage(url);
   if (page.mode !== "game") {
     return json({
-      error: allowSlug
-        ? "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม — ใช้ /api/games สำหรับหน้ารวม"
-        : "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม",
+      error: "URL นี้เป็นหน้ารวม ไม่ใช่หน้าเกม — ใช้ /api/games สำหรับหน้ารวม",
     }, 400);
   }
   const midRaw = (qs.get("mediaId") || "").trim();
   const mid = /^\d+$/.test(midRaw) ? parseInt(midRaw, 10) : page.mediaId;
-  const link = await getDownloadLink(page.url, mid);
-  return json({ ...page, link });
+  // ยิงขอลิงก์จริงด้วย URL เต็มของหน้าเกม (ตัวแปร url) — page.url เป็น path relative ไว้สำหรับ response
+  const link = await getDownloadLink(url, mid);
+  // สร้างลิงก์ดาวน์โหลด "พร้อมใช้" ผ่านเซิร์ฟเวอร์นี้ — ผู้เรียกไม่ต้องใส่ header Referer เอง
+  // และ URL ไฟล์ต้นทางจะไม่กลับไปปรากฏใน response เลย (กันโหลดตรงจนเจอ
+  // "Invalid request (bad hand off)" และกันการเปิดเผยโดเมนต้นทาง)
+  const dl = await makeDownloadLink(env, request, link.url, link.name, "romsgames");
+  return json({
+    ...page,
+    link: { ...link, url: dl.url, download_url: dl.url, proxied: true },
+  });
 }
 
 // ---------------------------------------------------------------- nswpedia handlers
@@ -270,6 +275,37 @@ async function handleHhResolve(qs) {
   }
 }
 
+// ---------------------------------------------------------------- ตัวเลือกโหลดไฟล์ต่อแหล่ง + /api/dl
+// host/header ที่ต้องใช้ตอนสตรีมไฟล์ของแต่ละแหล่ง — ใช้ร่วมกันทั้ง /api/download และ /api/dl
+function fileOptsFor(source) {
+  if (source === "romsfun") return { allowedHosts: rf.RF_FILE_HOSTS, referer: rf.RF_BASE + "/" };
+  if (source === "gbdev") return { allowedHosts: hh.HH_FILE_HOSTS, referer: null };  // GitHub ไม่บังคับ Referer
+  return {};   // romsgames: ค่าเริ่มต้นของ openFileStream (โฮสต์ของเว็บต้นทาง + แนบ Referer ให้เอง)
+}
+
+// GET /api/dl/<รหัส> — ดาวน์โหลดจากลิงก์ที่ /api/resolve สร้างให้ (ลิงก์ของเซิร์ฟเวอร์นี้เอง)
+// อ่าน URL ไฟล์จริงจาก KV (dlstore.js) แล้วสตรีมให้พร้อมแนบ header ที่ต้นทางบังคับ —
+// ผู้เรียกไม่ต้องตั้ง header เอง และไม่มีทางเห็นโดเมนไฟล์ต้นทาง
+async function handleDl(request, env, id, enabled) {
+  const rec = await getDownloadRef(env, id);
+  if (!rec) {
+    return json({
+      error: "ลิงก์ดาวน์โหลดนี้ใช้ไม่ได้แล้ว (หมดอายุ ~6 ชม. หรือเพิ่งสร้างและยังเผยแพร่ไม่ทั่วถึง) — "
+        + "เรียก /api/resolve รับลิงก์ใหม่ หรือลองซ้ำในอีกสักครู่",
+    }, 404);
+  }
+  if (rec.src === "nswpedia") return handleNswDownloadNotAllowed();
+  if (!enabled.includes(rec.src)) {
+    return json({
+      error: `แหล่ง '${rec.src}' ปิดใช้งานใน deployment นี้ — แหล่งที่เปิด: ${enabled.join(", ")}`,
+    }, 403);
+  }
+  const qs = rec.name
+    ? new URLSearchParams({ u: rec.u, name: rec.name })
+    : new URLSearchParams({ u: rec.u });
+  return handleFile(request, qs, fileOptsFor(rec.src));
+}
+
 async function handleFile(request, qs, opts = {}) {
   const fileUrl = (qs.get("u") || "").trim();
   const name = (qs.get("name") || "").trim();
@@ -292,5 +328,6 @@ export {
   handleNswGames, handleNswSearch, handleNswLookup, handleNswResolve, handleNswDownloadNotAllowed,
   handleRfGames, handleRfSearch, handleRfLookup, handleRfResolve,
   handleHhGames, handleHhSearch, handleHhLookup, handleHhResolve,
+  handleDl, fileOptsFor,
   handleFile,
 };

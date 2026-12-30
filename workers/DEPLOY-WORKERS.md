@@ -12,15 +12,15 @@
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `wrangler.toml` (ที่ root) | config สำหรับ **deploy แบบ C (เชื่อม Git)** — Cloudflare มองหา config ที่ root ก่อน ถ้าไม่มีจะเดาเองเป็น static site อย่างเดียว → API 404 |
+| `wrangler.toml` (ที่ root) | config สำหรับ **deploy แบบ C (เชื่อม Git)** — Cloudflare มองหา config ที่ root ก่อน ถ้าไม่มีจะเดาเองเป็น static site อย่างเดียว → API 404 + มี `[vars]` ENABLED_SOURCES ให้แก้ได้ |
 | `site/index.html`, `site/docs.html` | หน้าเว็บที่ Worker เสิร์ฟ (สำเนาของไฟล์ชื่อเดียวกันที่ root) |
-| `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` |
+| `workers/wrangler.toml` | config สำหรับ deploy จากในโฟลเดอร์ `workers/` (แบบ A) — assets ชี้ไป `../site` + ENABLED_SOURCES + `[env.public]` สำหรับ deploy ตัวแจกสาธารณะ |
 | `workers/package.json` | script สำหรับ wrangler (dev / deploy) |
 | `workers/src/core.js` | logic ของ romsgames.net + ตัวช่วยร่วม (fetch/cache/error) — port จาก `api/core.py` |
 | `workers/src/sources/nswpedia.js` | adapter แหล่งที่ 2: nswpedia.com (Switch) — listing/search/resolve ลิงก์ 1fichier |
 | `workers/src/sources/romsfun.js` | adapter แหล่งที่ 3: romsfun.com (66 เครื่อง) — listing/search/resolve ลิงก์เซ็น CDN (ticket 2-step) |
 | `workers/src/sources/gbdev.js` | adapter แหล่งที่ 4: Homebrew Hub (gbdev.io) — เนื้อหาโฮมบริวฟรีลิขสิทธิ์ GB/GBC/GBA/NES ไฟล์จาก GitHub raw |
-| `workers/src/index.js` | router ทุก endpoint + dispatch ตาม `?source=` (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
+| `workers/src/index.js` | router ทุก endpoint + dispatch ตาม `?source=` + gate เปิด/ปิดแหล่งตาม ENABLED_SOURCES (paths เหมือนเวอร์ชัน Vercel ทุกอัน) |
 
 ผลลัพธ์หลัง deploy — URL เดียวจบทุกอย่าง:
 
@@ -36,8 +36,8 @@ paths เหมือนเวอร์ชัน Vercel 100% — เปลี่
 
 | Endpoint | หน้าที่ |
 |---|---|
-| `GET /api/ping` | ตรวจสถานะ |
-| `GET /api/info` · `/api` | รายการ endpoint ทั้งหมด (JSON) |
+| `GET /api/ping` | ตรวจสถานะ (รายงาน sources ที่เปิดใน deployment นี้) |
+| `GET /api/info` · `/api` | รายการ endpoint ทั้งหมด (JSON) + sources/defaultSource |
 | `GET /api/consoles` · `/api/catalog` | หมวดเครื่องเกมทั้งหมด |
 | `GET /api/games?console={slug}&page={n}&q={คำ}` | รายการเกมแบ่งหน้า (กรองด้วย q ได้) |
 | `GET /api/search?q={คำ}` | ค้นหาทั้งเว็บ |
@@ -52,11 +52,11 @@ router ยัง normalize path ให้ด้วย: `//api/ping` (จาก b
 
 ## แหล่งข้อมูล 4 แหล่ง — พารามิเตอร์ `?source=`
 
-ทุก endpoint หลักรองรับ `source` — ไม่ใส่ = romsgames.net เหมือนเดิมทุกอย่าง:
+ทุก endpoint หลักรองรับ `source` — ไม่ใส่ = ใช้แหล่งเริ่มต้นของ deployment (ดูหัวข้อ ENABLED_SOURCES ด้านล่าง — โหมดส่วนตัวเริ่มที่ romsgames):
 
 | source | เว็บ | หมวด | โหลดไฟล์ยังไง |
 |---|---|---|---|
-| `romsgames` (ค่าเริ่มต้น) | romsgames.net | 105 เครื่อง | ผ่าน `/api/download` (แนบ Referer + Range) |
+| `romsgames` (ค่าเริ่มต้นโหมดส่วนตัว) | romsgames.net | 105 เครื่อง | ผ่าน `/api/download` (แนบ Referer + Range) |
 | `nswpedia` | nswpedia.com (Switch NSP/XCI) | `all` + genre (action, rpg, …) | **ไม่ผ่านพร็อกซี** — resolve คืนลิงก์ตรงของ 1fichier ต่อไฟล์ |
 | `romsfun` | romsfun.com (GBA/NES/SNES/PS1/…) | 66 เครื่อง (จากหน้า /roms/ ของเว็บ) | ลิงก์เซ็น CDN ~24 ชม. ต่อไฟล์ — เปิดโหลดตรงได้ หรือผ่าน `/api/download?source=romsfun` (สตรีม + Range) |
 | `gbdev` | Homebrew Hub (hh.gbdev.io — โฮมบริวฟรีลิขสิทธิ์) | `all` + platform (gb, gbc, gba, nes) | ไฟล์บน raw.githubusercontent.com — โหลดตรงได้เลย หรือผ่าน `/api/download?source=gbdev` (สตรีม + Range, ไม่ต้องมี Referer) |
@@ -90,6 +90,46 @@ romsfun ทำงานยังไง: หน้าเกมมีปุ่ม�
 แลก ticket เป็น `download_url` ลิงก์เซ็นจาก CDN (statics.romsfun.com / sto.romsfast.com) อายุ ~24 ชม.
 ไฟล์ที่ `direct:false` = ต้องเป็นสมาชิกของเว็บต้นทาง (ระบุเหตุผลในช่อง reason)
 
+## เปิด/ปิดแหล่งที่มีลิขสิทธิ์ — โหมดส่วนตัว vs โหมดแจก (ENABLED_SOURCES)
+
+deployment เดียวกันเลือกได้ว่าจะเปิดแหล่งไหน ด้วยตัวแปร `ENABLED_SOURCES`
+(รายชื่อแหล่ง คั่นด้วย `,` เลือกจาก romsgames / nswpedia / romsfun / gbdev):
+
+| โหมด | ค่า ENABLED_SOURCES | ใช้เมื่อ |
+|---|---|---|
+| ส่วนตัว / พัฒนา | `romsgames,nswpedia,romsfun,gbdev` (หรือไม่ตั้งค่าเลย = เปิดหมด) | ใช้เองในเครื่อง/Worker ส่วนตัว — เห็นทุกแหล่ง รวมแหล่งที่เป็นลิขสิทธิ์เชิงพาณิชย์ |
+| แจกสาธารณะ | `gbdev` | ตัวที่เอาไปให้คนอื่นใช้ — เหลือเฉพาะแหล่งโฮมบริวที่ผู้พัฒนาเผยแพร่ฟรี |
+
+สิ่งที่เกิดขึ้นเมื่อปิดแหล่ง (บังคับที่ Worker — ไม่ใช่แค่ซ่อนปุ่มในหน้าเว็บ):
+
+- เรียก API ไปแหล่งที่ปิด (`?source=...`) → ตอบ **HTTP 403** ทันที พร้อมข้อความบอกแหล่งที่เปิดอยู่
+- `/api/ping` และ `/api/info` รายงานเฉพาะแหล่งที่เปิดใน field `sources` + `defaultSource`
+  (แหล่งเริ่มต้น = ตัวแรกของรายการที่เปิด — ตัวแจกจะเริ่มที่ gbdev อัตโนมัติ)
+- หน้าเว็บ `/` อ่านค่านี้แล้ว **ซ่อนปุ่มแหล่งที่ปิดเอง** (เหลือแหล่งเดียวจะไม่มีปุ่มเลือกเลย)
+- หน้าเอกสาร `/docs` ซ่อนหัวข้อ/แถวตารางของแหล่งที่ปิดเอง
+- ถ้าตั้งค่า ENABLED_SOURCES ผิดจนไม่ตรงกับชื่อแหล่งใดเลย → fail-safe เหลือแค่ `gbdev`
+  (กันเผลอเปิดแหล่งลิขสิทธิ์ตอนแจก)
+
+วิธี deploy สองตัวจากโค้ดชุดเดียว (แบบ A — ตัวส่วนตัว + ตัวแจกอยู่ URL คนละตัว):
+
+```bash
+cd workers
+npx wrangler deploy                  # ตัวส่วนตัว — romsgames-api เปิดทุกแหล่ง (จาก [vars])
+npx wrangler deploy --env public     # ตัวแจก — romsgames-api-public เหลือแค่ gbdev (จาก [env.public.vars])
+```
+
+ถ้าใช้ deploy แบบ C (Git integration): แก้ `[vars]` ใน `wrangler.toml` ที่ root เป็น
+`ENABLED_SOURCES = "gbdev"` แล้ว push — ตัวนั้นจะเหลือเฉพาะแหล่งฟรี
+
+ทดสอบ:
+
+```bash
+BASE="https://romsgames-api.<account>.workers.dev"
+curl "$BASE/api/ping"                        # sources ต้องตรงกับแหล่งที่เปิด
+curl -i "$BASE/api/catalog?source=romsfun"   # ตัวแจก (gbdev เท่านั้น) ต้องตอบ HTTP 403
+curl "$BASE/api/games?console=gb"            # ตัวแจก: ไม่ใส่ source = ใช้ gbdev ทันที
+```
+
 ## วิธี deploy — เลือก 1 ใน 3 แบบ
 
 ### แบบ A: Wrangler CLI (แนะนำ)
@@ -103,6 +143,8 @@ npx wrangler deploy
 ```
 
 ได้ URL ทันที: `https://romsgames-api.<account>.workers.dev` — หน้าเว็บ + API ใช้ได้เลย
+(ต้องการตัวแจกสาธารณะด้วย → รันเพิ่มอีกคำสั่ง: `npx wrangler deploy --env public`
+ดูรายละเอียดในหัวข้อ "เปิด/ปิดแหล่งที่มีลิขสิทธิ์" ด้านบน)
 
 ### แบบ B: แปะโค้ดใน Dashboard (ได้ API อย่างเดียว ไม่มีหน้าเว็บ)
 
@@ -116,6 +158,7 @@ npx wrangler deploy
 
 > แบบนี้ไม่มี static assets จึงเปิด `/` จะเจอ JSON สรุป endpoint (ตัวเดียวกับ `/api/info`) แทนหน้าเว็บ
 > เหมาะกับกรณี frontend โฮสต์ไว้ที่อื่นแล้วเรียก API ข้ามโดเมน (เปิด CORS ไว้ให้แล้ว)
+> จะเปิด/ปิดแหล่งก็ได้: Settings → Variables → เพิ่ม `ENABLED_SOURCES` (เช่น `gbdev`)
 
 ### แบบ C: เชื่อม Git repo (deploy อัตโนมัติเวลา push)
 
@@ -127,6 +170,7 @@ npx wrangler deploy
    - **Build command**: ปล่อยว่าง
    - **Deploy command**: `npx wrangler deploy`
 4. **Save and Deploy** — ต่อไปทุกครั้งที่ push จะ deploy เอง
+   (โหมดแจกสาธารณะ: แก้ `ENABLED_SOURCES` ใน wrangler.toml ที่ root เป็น `gbdev` แล้ว push)
 
 > หมายเหตุ: เอกสารรุ่นก่อนบอกให้ตั้ง Root directory = `workers` — ตอนนี้เว้นว่างได้สบาย ๆ
 > (จะใส่ `workers` ก็ยังทำงานเหมือนกัน เพราะ `workers/wrangler.toml` เสิร์ฟ `../site` ให้ด้วย)

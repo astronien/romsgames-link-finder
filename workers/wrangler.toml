@@ -20,13 +20,13 @@ ENABLED_SOURCES = "romsgames,nswpedia,romsfun,gbdev"
 # ---------- หลังบ้าน: ปุ่มเปิด/ปิดโหมด ส่วนตัว ↔ สาธารณะ (/admin) ----------
 # โหมดที่กดในหน้า /admin จะถูกเก็บใน KV แล้ว override ENABLED_SOURCES ด้านบน (กด "ตาม config" = ล้างค่าที่บันทึก)
 # ตั้งค่า 2 ขั้น (ดูรายละเอียดทุกขั้นใน DEPLOY-WORKERS.md หัวข้อ "หลังบ้าน"):
-#   1) npx wrangler kv namespace create CONFIG_KV  → ก๊อป id ที่ได้มาใส่แทน REPLACE_WITH_YOUR_KV_ID ด้านล่าง (ทั้งบนสุดและใน [env.public])
+#   1) npx wrangler kv namespace create CONFIG_KV  → id ของ namespace ใส่ไว้ด้านล่างแล้ว (ทั้งบนสุดและใน [env.public]) — ถ้าสร้าง namespace ใหม่เมื่อไหร่ ให้เปลี่ยน id ใน 2 จุดนี้
 #   2) npx wrangler secret put ADMIN_KEY           → ใส่คีย์ลับสำหรับเข้าหลังบ้าน (ไม่ตั้ง = หลังบ้านปิดอัตโนมัติ)
 # ความปลอดภัย: deployment ที่ config ฐานเป็นตัวแจก ([env.public.vars] = gbdev) จะถูก cap ไว้เสมอ —
 #   กดปุ่มไหน / คีย์หลุดไปก็เปิดแหล่งลิขสิทธิ์ไม่ได้ เพราะโหมดที่เลือกถูกตัดกับ (intersect) รายการฐานของ deployment นั้นก่อนใช้เสมอ
 [[kv_namespaces]]
 binding = "CONFIG_KV"
-id = "REPLACE_WITH_YOUR_KV_ID"
+id = "b4604279a81e44189891c057ea54864a"
 
 # deploy ตัวแจกสาธารณะ (แหล่งฟรีเท่านั้น): npx wrangler deploy --env public
 # URL ตัวแจก: https://romsgames-api-public.<account>.workers.dev
@@ -40,7 +40,7 @@ ENABLED_SOURCES = "gbdev"
 # ตัวแจก cap ด้วยรายการฐาน (gbdev) อยู่แล้ว โหมดที่กดจึงไม่มีผลอะไรนอกจากทำให้แน่ใจว่าปิดแหล่งลิขสิทธิ์
 [[env.public.kv_namespaces]]
 binding = "CONFIG_KV"
-id = "REPLACE_WITH_YOUR_KV_ID"
+id = "b4604279a81e44189891c057ea54864a"
 
 # เสิร์ฟหน้าเว็บ frontend ด้วย: ไฟล์อยู่ที่ site/ ใน root ของ repo (มองจากโฟลเดอร์ workers/ = ../site)
 # request ที่ตรงไฟล์ → เสิร์ฟไฟล์เลย | request อื่นเช่น /api/* → ส่งต่อให้ Worker จัดการ

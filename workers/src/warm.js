@@ -7,10 +7,10 @@
 //
 // โควตาฟรีของ Cloudflare เป็นข้อจำกัดจริงที่ต้องออกแบบให้พอดี:
 //   • KV เขียนได้ 1,000 ครั้ง/วัน ต่อ "บัญชี" (นับรวมทั้ง 2 Worker + ลิงก์ดาวน์โหลด dlstore + หลังบ้าน)
-//     งบของระบบอุ่น: ตัวหลัก ~672 เขียน/วัน + ตัวแจก ~72 → เหลือสำรองให้ dlstore/หลังบ้าน ~250/วัน
+//     งบของระบบอุ่น: ตัวหลัก ~690 เขียน/วัน + ตัวแจก ~77 → เหลือสำรองให้ dlstore/หลังบ้าน ~230/วัน
 //   • subrequest 50 ครั้ง/invocation (นับทุกอย่าง: fetch + KV + Cache API)
 //     หน้า HTML ใช้ ~4 ต่อหน้า (cache match + fetch + cache put + เขียน KV) · JSON ของ gbdev ใช้ 2
-//     จึงจำกัดหน้า/รอบด้วย WARM_PER_RUN (ค่าเริ่ม 11 → 11×4 + อ่าน catalog 3 = 47 < 50)
+//     จึงจำกัดหน้า/รอบด้วย WARM_PER_RUN (ค่าเริ่ม 10 → 10×4 + อ่าน catalog 3 + key สถิติ ≤2 = 45 < 50)
 //   • CPU 10ms/invocation (รอบแรกของ isolate แจกค่า warm-up ~30ms ครั้งเดียว หน้าถัด ๆ ไป ~1-2ms/หน้า)
 //   • wall clock ของ Cron ยาว 15 นาที — ทำงานทีละรายการแบบสุภาพไม่มีทางหมดเวลา
 //
@@ -18,6 +18,8 @@
 //   hot   — ทุกชั่วโมง (นาที 13): catalog ทุกแหล่ง + หน้า 1 ของหมวดใน WARM_CONSOLES (สด ≤1 ชม.)
 //   sweep — ทุกชั่วโมง (นาที 37 และ 49): หมุนอุ่นหน้า 1 ของ "ทุกหมวดทุกแหล่ง" ที่เหลือ ทีละ WARM_PER_RUN
 //           หน้า แบ่งเป็น shard ตามชั่วโมง UTC — ครบวนทุกหน้าภายใน ~9 ชม. ไม่ต้องเก็บสถานะใด ๆ
+//   stats — ทุก tier จบด้วยการรวม "ตัวนับเกมต่อเครื่อง" เข้า key stats (หน้า /status ใช้โชว์ว่าอุ่นแล้ว
+//           กี่เครื่อง เครื่องละกี่เกม) — เขียนเฉพาะเมื่อตัวเลขเปลี่ยนหรือ key เก่ากว่า 4 ชม. (~15-20 เขียน/วัน)
 //   แหล่งที่ปิดใน deployment นี้ข้ามทั้งหมด · รายการไหนพลาดข้ามไปก่อน รอบถัดไป (อีก ~9 ชม.) ลองใหม่
 //   แคชชั้นเดิม (Map isolate + Cache API) ยังค้ำผู้เรียกเสมอ และ KV TTL ยาว 12 ชม. > รอบหมุน 9 ชม.
 //   ข้อมูลที่อุ่นไว้จึงไม่มีวันหมดอายุก่อนจะถูกเขียนทับด้วยข้อมูลใหม่ (ถ้า Cron ทำงานปกติ)
@@ -33,8 +35,14 @@ import * as hh from "./sources/gbdev.js";
 
 const DEFAULT_WARM = "romsgames:gameboy-advance,nswpedia:all,gbdev:all";
 const MAX_LISTINGS = 20;          // เพดานหมวดยอดนิยม (hot) กันยิงหน้าเยอะเกินต่อรอบ
-const DEFAULT_PER_RUN = 11;       // หน้าสูงสุดต่อรอบ sweep — คำนวณจากเพดาน subrequest 50 (ดูหัวไฟล์)
+const DEFAULT_PER_RUN = 10;       // หน้าสูงสุดต่อรอบ sweep — คำนวณจากเพดาน subrequest 50 (ดูหัวไฟล์)
 const DEFAULT_SLOTS = 2;          // จำนวน cron สล็อตของ sweep (นาที 37 และ 49)
+
+// key ของ "ตัวนับเกมต่อเครื่อง" — kvPutJson จะต่อ prefix เป็น "warm:stats" ให้เอง · หน้า /status
+// (warmstatus.js) import STATS_KEY ตัวนี้ไปอ่าน โชว์ "อุ่นแล้วกี่เครื่อง เครื่องละกี่เกม" โดยไม่ต้อง
+// อ่าน key หน้าลิสต์ทุกใบ (จะกิน subrequest เกิน 50 ทันที) และไม่ต้องเขียน key สถานะเพิ่มต่อรอบ
+export const STATS_KEY = "stats";
+const STATS_REFRESH_MS = 4 * 3600_000;   // รีเฟรช TTL ของ key stats อย่างน้อยทุก 4 ชม. (TTL ตอนเขียน = 12 ชม.)
 
 // cron → tier ที่ต้องทำ (ค่าเริ่มตรงกับ wrangler.toml ทั้ง 2 ตัว · ถ้าเปลี่ยนเวลา cron ให้เซ็ต
 // var WARM_TIERS ทับ เช่น "13 * * * *=hot,37 * * * *=sweep:0,49 * * * *=sweep:1")
@@ -72,28 +80,69 @@ function parseWarmConsoles(env) {
   return out;
 }
 
-// ดึงหน้าลิสต์หน้า 1 ของหมวดหนึ่ง แล้วคืน [key ของ KV, ข้อมูลที่แกะแล้ว]
+// สรุปหน้าลิสต์ที่อุ่นเป็น "ตัวนับเกมต่อเครื่อง" 1 รายการ — id รูปแบบ "<ย่อแหล่ง>:<slug>" เช่น rf:gba
+//   g = จำนวนเกมในหน้าที่แคช (เปิด API หมวดนี้แล้วตอบทันทีกี่เกม)
+//   p = หน้าสุดท้ายที่เห็นจากลิงก์แบ่งหน้า (ประมาณขนาดคลังเป็นหน้า — เว้นไว้ถ้าอ่านไม่ได้)
+//   r = จำนวนเกมทั้งคลังที่ API ของแหล่งรายงานมาให้ (เฉพาะ gbdev ที่คืน results)
+function statEntry(short, slug, d) {
+  if (!d || !Array.isArray(d.games) || !d.games.length) return null;
+  const e = { g: d.games.length };
+  const pages = Array.isArray(d.pages) ? d.pages : [];
+  const last = pages.length ? Math.max(...pages) : 1;
+  if (last > 1) e.p = last;
+  if (d.results != null) e.r = d.results;
+  return { id: short + ":" + slug, e };
+}
+
+// ดึงหน้าลิสต์หน้า 1 ของหมวดหนึ่ง แล้วคืน [key ของ KV, ข้อมูลที่แกะแล้ว, ตัวนับเกมหรือ null]
 // ใช้ร่วมกันทั้ง hot และ sweep — key เรียบจาก args ชุดเดียวกับตอนอ่านจึงตรงกันเป๊ะทุกแหล่ง
 async function warmListing(src, slug) {
   if (src === "nswpedia") {
     const args = { genre: slug === "all" ? "" : slug, page: 1 };
     const d = await nsw.fetchGames(args);
-    return [nsw.kvKeyGames(args), d];
+    return [nsw.kvKeyGames(args), d, statEntry("nsw", slug, d)];
   }
   if (src === "romsfun") {
     const args = { console: slug, page: 1 };
     const d = await rf.fetchGames(args);
-    return [rf.kvKeyGames(args), d];
+    return [rf.kvKeyGames(args), d, statEntry("rf", slug, d)];
   }
   if (src === "gbdev") {
     const args = { console: slug, page: 1 };
     const d = await hh.fetchGames(args);
-    return [hh.kvKeyGames(args), d];
+    return [hh.kvKeyGames(args), d, statEntry("hh", slug, d)];
   }
   // romsgames — ใช้ URL เดียวกับที่ /api/games ใช้ (routes.js handleGames) เพื่อให้ key ตรงกันเป๊ะ
   const url = `${BASE}/roms/${slug}/?page=1&sort=popularity`;
   const d = await fetchPage(url);
-  return [kvKeyPage(url), d];
+  return [kvKeyPage(url), d, statEntry("rg", slug, d)];
+}
+
+// รวมตัวนับ "เกมต่อเครื่อง" ของรอบนี้เข้า key stats — อ่าน 1 ครั้ง + เขียนเฉพาะเมื่อจำเป็น (≤1 ครั้ง)
+// เขียนเมื่อ (1) ตัวเลขของหมวดที่อุ่นรอบนี้เปลี่ยนจากครั้งก่อน หรือ (2) key เก่ากว่า 4 ชม.
+// (กัน key หมดอายุเพราะช่วงนั้นไม่มีตัวเลขไหนเปลี่ยนเลย) — ปกติรวมกันเขียนราว 15-20 ครั้ง/วัน เท่านั้น
+async function mergeStats(kv, stats) {
+  if (!stats.size) return null;
+  try {
+    setKvStore(kv);
+    const prev = (await kvGetJson(STATS_KEY)) || {};
+    const consoles = { ...(prev.consoles || {}) };
+    let changed = false;
+    const t = Date.now();
+    for (const [id, e] of stats) {
+      e.t = t;
+      const cur = consoles[id];
+      if (!cur || cur.g !== e.g || cur.p !== e.p || cur.r !== e.r) changed = true;
+      consoles[id] = e;
+    }
+    const out = { tracked: Object.keys(consoles).length, wrote: false };
+    if (!changed && prev.w && t - prev.w < STATS_REFRESH_MS) return out;
+    await kvPutJson(STATS_KEY, { v: 1, w: t, consoles });
+    out.wrote = true;
+    return out;
+  } catch { /* key สถิติพลาด → ไม่กระทบการอุ่นแคช */ }
+  finally { setKvStore(null); }
+  return null;
 }
 
 // catalog ของแหล่งหนึ่งสำหรับ "เลือกหมวด" ของ sweep — อ่านจาก KV (ที่ hot เขียนไว้ก่อนแล้วทุกชั่วโมง)
@@ -134,7 +183,7 @@ async function buildSweepItems(kv, enabled, wants) {
 }
 
 // ตัดส่วนที่รอบนี้ (slot นี้) ต้องอุ่น — shard จากชั่วโมง UTC ปัจจุบัน หมุนวนครบทุก shards ชั่วโมง
-// เช่น 180 หมวด, perRun 11, slots 2 → 22 หน้า/ชม. → 9 shards → ครบวน 9 ชม. พอดี ทุกหน้าโดนรอบเดียว
+// เช่น 180 หมวด, perRun 10, slots 2 → 20 หน้า/ชม. → 9 shards → ครบวน 9 ชม. พอดี ทุกหน้าโดนรอบเดียว
 export function sweepSlice(items, { slot, slots, perRun, now }) {
   const perRound = perRun * slots;
   const shards = Math.max(1, Math.ceil(items.length / perRound));
@@ -155,7 +204,7 @@ export async function warmAll(env, opts = {}) {
   const perRun = Math.max(1, Math.min(parseInt(env.WARM_PER_RUN, 10) || DEFAULT_PER_RUN, 24));
   const slots = Math.max(1, parseInt(env.WARM_SLOTS, 10) || DEFAULT_SLOTS);
 
-  let jobs = [];   // array ของ () => [key, data] — ทำทีละรายการ ไม่ยิงพร้อมกัน
+  let jobs = [];   // array ของ () => [key, data, stat] — ทำทีละรายการ ไม่ยิงพร้อมกัน
   const meta = { tier };
 
   if (tier.startsWith("sweep")) {
@@ -174,13 +223,13 @@ export async function warmAll(env, opts = {}) {
   } else {
     // hot — catalog ของทุกแหล่งที่เปิด (nswpedia รายการหมวดเป็นค่าคงที่ในโค้ด ไม่ยิงเว็บ → ไม่ต้องอุ่น)
     if (enabled.includes("romsgames")) {
-      jobs.push(() => fetchConsoles().then((d) => [kvKeyConsoles(), d]));
+      jobs.push(() => fetchConsoles().then((d) => [kvKeyConsoles(), d, null]));
     }
     if (enabled.includes("romsfun")) {
-      jobs.push(() => rf.fetchGenres().then((d) => [rf.kvKeyConsoles(), d]));
+      jobs.push(() => rf.fetchGenres().then((d) => [rf.kvKeyConsoles(), d, null]));
     }
     if (enabled.includes("gbdev")) {
-      jobs.push(() => hh.fetchGenres().then((d) => [hh.kvKeyConsoles(), d]));
+      jobs.push(() => hh.fetchGenres().then((d) => [hh.kvKeyConsoles(), d, null]));
     }
     // + หน้าลิสต์หน้า 1 ของหมวดยอดนิยมตาม WARM_CONSOLES
     const wants = parseWarmConsoles(env);
@@ -196,13 +245,16 @@ export async function warmAll(env, opts = {}) {
   }
 
   let ok = 0;
+  const stats = new Map();   // id → ตัวนับเกมของหมวดที่อุ่นสำเร็จรอบนี้ (เอาไปรวมใน key stats)
   for (const run of jobs) {
     try {
       setKvStore(null);                    // ยิง fetch โดยไม่อ่าน KV — ประหยัด 1 subrequest/หน้า
-      const [key, data] = await run();     //  (ผลจะถูกเขียนทับทันที การอ่านก่อนหน้าไม่มีประโยชน์)
+      const [key, data, stat] = await run();   //  (ผลจะถูกเขียนทับทันที การอ่านก่อนหน้าไม่มีประโยชน์)
       if (key && data) { setKvStore(kv); await kvPutJson(key, data); ok++; }
+      if (stat && data) stats.set(stat.id, stat.e);
     } catch { /* รายการเดียวพลาด → ข้าม รอบหน้าลองใหม่ */ }
   }
   setKvStore(null);   // ปิดการอ่าน KV — isolate นี้ถูกใช้ต่อเป็น request ปกติได้เหมือนเดิม
+  meta.stats = await mergeStats(kv, stats);   // รวมตัวนับเกมต่อเครื่อง (อ่าน 1 + เขียนเมื่อจำเป็น)
   return { warmed: ok, ...meta };
 }

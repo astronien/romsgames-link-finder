@@ -240,10 +240,12 @@ export default {
     }
   },
 
-  // Cron Trigger (ตารางเวลาใน wrangler.toml [triggers]) — อุ่นแคช KV ล่วงหน้าทุกชั่วโมง
-  // ทำให้ผู้เรียก API เปิดมาเจอรายการเกมทันที ไม่ต้องเป็นคนแรกที่รอยิงเว็บต้นทางของแต่ละ datacenter
+  // Cron Trigger (ตารางเวลาใน wrangler.toml [triggers]) — อุ่นแคช KV ล่วงหน้าให้เปิดมาเจอรายการทันที
+  // controller.cron บอกว่า "ตารางไหน" ยิงเข้ามา → warm.js เลือก tier ให้เอง:
+  //   hot (นาที 13 ทุกชั่วโมง) = catalog ทุกแหล่ง + หมวดยอดนิยม · sweep (นาที 37/49) = หมุนอุ่น
+  //   หน้า 1 ของ "ทุกหมวดทุกแหล่ง" ทีละชิ้นจนครบวน ~9 ชม. — ทั้งหมดอยู่ในโควตาฟรีของ KV/subrequest
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(warmAll(env));
+    ctx.waitUntil(warmAll(env, { cron: controller.cron }));
   },
 };
 

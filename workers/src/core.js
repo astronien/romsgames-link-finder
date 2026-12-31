@@ -128,7 +128,9 @@ export async function cachePutJson(url, obj) {
 let _kv = null;
 export function setKvStore(kv) { _kv = kv && typeof kv.get === "function" ? kv : null; }
 
-const KV_TTL = 7200;   // วินาที (2 ชม.) — cron วิ่งรายชั่วโมง แคชจึงอุ่นตลอด ข้อมูลเก่าได้ไม่เกิน ~2 ชม.
+const KV_TTL = 43200;  // วินาที (12 ชม.) — sweep หมุนอุ่นครบทุกหมวดใน ~9 ชม. TTL จึงต้องยาวกว่ารอบหมุน
+// เพื่อไม่ให้หน้าไกล ๆ หมดอายุก่อนรอบอุ่นถัดไปจะเขียนทับ (ถ้า Cron ทำงานปกติ ข้อมูลเก่าจริงไม่เกิน ~9 ชม.
+// หรือ ~1 ชม. สำหรับหมวดยอดนิยม — TTL ยาวเป็นตัวกันข้อมูลหายตอนรอบอุ่นพลาดซ้ำ ๆ เท่านั้น)
 
 export async function kvGetJson(key) {
   if (!_kv) return undefined;
@@ -177,7 +179,7 @@ export async function httpGetText(url) {
 }
 
 // ---------------------------------------------------------------- unescape HTML
-const _named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+const _named = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: "\u00a0" };
 export function htmlUnescape(s) {
   return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
     if (ent[0] === "#") {

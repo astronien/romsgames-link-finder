@@ -179,7 +179,7 @@ export async function httpGetText(url) {
 }
 
 // ---------------------------------------------------------------- unescape HTML
-const _named = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: "\u00a0" };
+const _named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
 export function htmlUnescape(s) {
   return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, ent) => {
     if (ent[0] === "#") {

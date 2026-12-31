@@ -4,6 +4,13 @@ name = "romsgames-api"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
 
+# ---------- อุ่นแคชล่วงหน้าทุกชั่วโมง (Cron Trigger → scheduled() ใน src/index.js → warm.js) ----------
+# ทุกชั่วโมง Worker จะดึงหน้า catalog + หน้าลิสต์หน้า 1 ของหมวดที่เลือกไว้ (WARM_CONSOLES ด้านล่าง)
+# จากทุกแหล่งที่เปิด แล้วเก็บผล (JSON ที่แกะแล้ว) ลง KV ที่เห็นทั่วโลกทุก datacenter
+# ผู้เรียก API เปิดมาเจอรายการเกมทันที ไม่ต้องรอยิงเว็บต้นทางหน้าแรกของแต่ละ datacenter
+[triggers]
+crons = ["13 * * * *"]
+
 # ถ้าอยากเปลี่ยนชื่อ subdomain ให้แก้ name ด้านบน
 # URL หลัง deploy: https://<name>.<account>.workers.dev
 
@@ -16,6 +23,8 @@ compatibility_date = "2025-06-01"
 # · หน้าเว็บ (/) และหน้าเอกสาร (/docs) ซ่อนปุ่ม/หัวข้อของแหล่งที่ปิดให้เอง
 [vars]
 ENABLED_SOURCES = "romsgames,nswpedia,romsfun,gbdev"
+# หมวดที่ Cron อุ่นแคช "หน้า 1" ไว้ล่วงหน้า รูปแบบ แหล่ง:slug คั่นด้วย "," เพิ่มได้เรื่อย ๆ เช่น romsfun:gba
+WARM_CONSOLES = "romsgames:gameboy-advance,nswpedia:all,gbdev:all,gbdev:gb,gbdev:gbc,gbdev:gba,gbdev:nes"
 
 # ---------- หลังบ้าน: ปุ่มเปิด/ปิดโหมด ส่วนตัว ↔ สาธารณะ (/admin) ----------
 # โหมดที่กดในหน้า /admin จะถูกเก็บใน KV แล้ว override ENABLED_SOURCES ด้านบน (กด "ตาม config" = ล้างค่าที่บันทึก)
@@ -33,8 +42,13 @@ id = "b4604279a81e44189891c057ea54864a"
 [env.public]
 name = "romsgames-api-public"
 
+# ตัวแจกสาธารณะ (เหลือแหล่ง gbdev) อุ่นแคชรายชั่วโมงเช่นกัน — เว้นนาทีต่างจากตัวส่วนตัวไม่ให้ยิงพร้อมกัน
+[env.public.triggers]
+crons = ["23 * * * *"]
+
 [env.public.vars]
 ENABLED_SOURCES = "gbdev"
+WARM_CONSOLES = "gbdev:all,gbdev:gb,gbdev:gbc,gbdev:gba,gbdev:nes"
 
 # KV ของหลังบ้าน — ใช้ namespace เดียวกันทั้งสอง worker (โหมดเดียวกันทั้งระบบ)
 # ตัวแจก cap ด้วยรายการฐาน (gbdev) อยู่แล้ว โหมดที่กดจึงไม่มีผลอะไรนอกจากทำให้แน่ใจว่าปิดแหล่งลิขสิทธิ์

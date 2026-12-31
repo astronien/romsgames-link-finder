@@ -15,6 +15,7 @@
 //   dlstore.js = ลิงก์ดาวน์โหลดแบบไม่เปิดเผย URL ต้นทาง (ฝังลิงก์จริงใน KV → คืน /api/dl/<รหัส>)
 //   routes.js  = handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download/dl)
 //   index.js   = router dispatch + errorResponse + /api/info (ไฟล์นี้)
+//   warm.js    = อุ่นแคชระดับโลกตามตารางเวลา (Cron Trigger → warmAll) — เปิดมาเจอรายการพร้อมเสมอ
 //
 // ตัวอย่างหลัง deploy:
 //   curl https://romsgames-api.<account>.workers.dev/api/ping
@@ -22,9 +23,10 @@
 //   curl ".../api/resolve?slug=<slug>"        ← ได้ link.download_url พร้อมโหลดทันที
 //   curl -L -o game.zip "<ค่า link.download_url>"   ← ไม่ต้องตั้ง header เอง ระบบแนบให้หมด
 
-import { fetchConsoles, UpstreamHTTPError, InvalidFileLinkError } from "./core.js";
+import { fetchConsoles, setKvStore, UpstreamHTTPError, InvalidFileLinkError } from "./core.js";
 import { CORS, json, ALL_SOURCES, enabledSources } from "./shared.js";
 import { getRuntimeMode, effectiveSources, baseModeLabel, adminPageResponse, handleAdmin } from "./admin.js";
+import { warmAll } from "./warm.js";
 import {
   handleGames, handleSearch, handleLookup, handleResolve,
   handleNswGames, handleNswSearch, handleNswLookup, handleNswResolve, handleNswDownloadNotAllowed,
@@ -131,6 +133,9 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS });
     }
+    // เดินสายแคชระดับโลก (KV) ให้ทุก request — ใช้เป็น "ตัวอ่าน" เท่านั้น
+    // (การเขียนเกิดเฉพาะตอน Cron อุ่นเครื่องใน warm.js — ปริมาณเขียนจึงคุมได้)
+    setKvStore(env && env.CONFIG_KV);
     const { pathname, searchParams } = new URL(request.url);
     // normalize: ยุบ "//" ที่เกิดจากต่อ base URL ที่ลงท้าย / (เช่น BASE="https://x.workers.dev/" + "/api/...")
     // แล้วค่อยตัด trailing slash — ทำให้ //api/ping และ /api/ping/ ตอบเหมือน /api/ping ไม่ติด 404
@@ -233,6 +238,12 @@ export default {
     } catch (e) {
       return errorResponse(e, "page");
     }
+  },
+
+  // Cron Trigger (ตารางเวลาใน wrangler.toml [triggers]) — อุ่นแคช KV ล่วงหน้าทุกชั่วโมง
+  // ทำให้ผู้เรียก API เปิดมาเจอรายการเกมทันที ไม่ต้องเป็นคนแรกที่รอยิงเว็บต้นทางของแต่ละ datacenter
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(warmAll(env));
   },
 };
 

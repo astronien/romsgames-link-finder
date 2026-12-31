@@ -6,8 +6,9 @@
 //   - เซิร์ฟเวอร์ไฟล์ของเว็บต้นทางบังคับว่า request ต้องมี header Referer
 //     open_file_stream() จึงแนบ Referer ให้เสมอ (คำขอหน้าเว็บ/ค้นหา/ขอลิงก์ก็แนบให้ด้วย
 //     เพื่อให้ทราฟฟิกสมจริงเหมือนเปิดเว็บในเบราว์เซอร์ปกติ)
-//   - cache ผล 15 นาที 2 ชั้น: Map ระดับ isolate + Cache API ระดับ datacenter (อยู่ข้าม isolate
-//     เปิดซ้ำ/เปลี่ยนหน้าจึงเร็วขึ้นมาก ไม่ต้องยิงเว็บต้นทางใหม่ทุกครั้ง) + หน่วง 300ms/คำขอ เพื่อความสุภาพต่อเว็บต้นทาง
+//   - cache ผล 15 นาที 3 ชั้น: Map ระดับ isolate + Cache API ระดับ datacenter (อยู่ข้าม isolate
+//     เปิดซ้ำ/เปลี่ยนหน้าจึงเร็วขึ้นมาก ไม่ต้องยิงเว็บต้นทางใหม่ทุกครั้ง) + KV ระดับโลก
+//     (อุ่นเครื่องล่วงหน้าด้วย Cron — เปิดมาเจอรายการพร้อมเสมอ) + หน่วง 300ms/คำขอ เพื่อความสุภาพต่อเว็บต้นทาง
 //
 // ข้อดีบน Workers: การส่ง response.body ต่อจาก fetch ของ upstream เป็น streaming
 // แท้ ๆ (ไม่ buffer ทั้งไฟล์) และไม่มี maxDuration ตัดสายกลางทางแบบ serverless
@@ -117,6 +118,37 @@ export async function cachePutJson(url, obj) {
   try { await caches.default.put(url, cacheable(JSON.stringify(obj), "application/json")); }
   catch { /* ข้ามเหมือนกัน */ }
 }
+
+// ---------------------------------------------------------------- cache ระดับโลก (KV) — อุ่นเครื่องล่วงหน้าด้วย Cron
+// ชั้นที่ 3 ของแคช: Cache API อยู่เฉพาะ datacenter (colo) ที่คำขอวิ่งเข้า — คนละ colo = คนละแคช
+// ชั้นนี้เก็บ "ผลที่แกะแล้ว" (JSON ของหน้าลิสต์/catalog) ลง KV binding CONFIG_KV ตัวเดียวกับ dlstore
+// (key ของเราขึ้นต้น "warm:" ไม่ชนกับ key "dl:" ของลิงก์ดาวน์โหลด) — KV เห็นทั่วโลกทุก colo ใน ~10-50ms
+// อ่าน: request ที่พลาด Map จะลอง KV ก่อนยิง upstream — เจอ = ตอบทันที ไม่ต้องไปเว็บต้นทาง ไม่โดนหน่วง
+// เขียน: ทำเฉพาะตอน warmAll() ใน warm.js (Cron ทุกชั่วโมง) เท่านั้น — คุมปริมาณเขียนไม่ให้เกินโควตา KV
+let _kv = null;
+export function setKvStore(kv) { _kv = kv && typeof kv.get === "function" ? kv : null; }
+
+const KV_TTL = 7200;   // วินาที (2 ชม.) — cron วิ่งรายชั่วโมง แคชจึงอุ่นตลอด ข้อมูลเก่าได้ไม่เกิน ~2 ชม.
+
+export async function kvGetJson(key) {
+  if (!_kv) return undefined;
+  try {
+    const raw = await _kv.get("warm:" + key);
+    return raw ? JSON.parse(raw) : undefined;
+  } catch { /* KV ขัดข้อง → ถือว่า miss ใช้ชั้นเดิมต่อ */ }
+  return undefined;
+}
+
+export async function kvPutJson(key, obj) {
+  if (!_kv || obj === undefined || obj === null) return;
+  try { await _kv.put("warm:" + key, JSON.stringify(obj), { expirationTtl: KV_TTL }); }
+  catch { /* เกินโควตา/เขียนไม่ได้ → ข้าม ยังมีแคช Map + Cache API ค้ำอยู่ */ }
+}
+
+// key ของแคช KV ฝั่ง romsgames — warm.js เรียบ key จาก args ชุดเดียวกับตอนอ่าน จึงตรงกันเสมอ
+export const kvKeyConsoles = () => "rg:catalog";
+export const kvKeyPage = (url) => "rg:page:" + relUrl(url);
+export const kvKeySearch = (q) => "rg:search:" + String(q || "").toLowerCase();
 
 // อ่านแบบรวมศูนย์สำหรับหน้า HTML: cache ก่อน → ไม่เจอค่อย throttle + ยิงของจริง
 // (httpGetText เขียนกลับเข้า cache ให้เองทุกครั้งที่ยิงของจริง)
@@ -252,6 +284,8 @@ export function parseListingPage(url, html) {
 export async function fetchPage(url) {
   const hit = cacheGet(["page", url]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyPage(url));   // แคชระดับโลก (อุ่นโดย Cron) — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["page", url], warm); return warm; }
   const html = await getText(url);
   const data = RE_MEDIA_ID.test(html)
     ? parseGamePage(url, html)
@@ -264,6 +298,8 @@ export async function fetchConsoles() {
   // รายชื่อหมวดเครื่องเกมทั้งหมดจากหน้า /roms/
   const hit = cacheGet(["consoles"]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyConsoles());   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["consoles"], warm); return warm; }
   const html = await getText(BASE + "/roms/");
   const out = [];
   const seen = new Set();
@@ -288,6 +324,8 @@ export async function fetchSearch(q) {
   // ค้นหาเกมทั้งเว็บ (หน้า /search/?q=... ของเว็บต้นทาง)
   const hit = cacheGet(["search", q.toLowerCase()]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeySearch(q));   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["search", q.toLowerCase()], warm); return warm; }
   const url = BASE + "/search/?q=" + encodeURIComponent(q);
   const html = await getText(url);
   const data = {

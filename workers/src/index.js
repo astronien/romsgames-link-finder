@@ -16,6 +16,7 @@
 //   routes.js  = handler ทุก endpoint ของทุกแหล่ง (games/search/lookup/resolve/download/dl)
 //   index.js   = router dispatch + errorResponse + /api/info (ไฟล์นี้)
 //   warm.js    = อุ่นแคชระดับโลกตามตารางเวลา (Cron Trigger → warmAll) — เปิดมาเจอรายการพร้อมเสมอ
+//   warmstatus.js = หน้า /status + /api/warm-status รายงานความคืบหน้าของแคช Cron (อ่านอย่างเดียว)
 //
 // ตัวอย่างหลัง deploy:
 //   curl https://romsgames-api.<account>.workers.dev/api/ping
@@ -27,6 +28,7 @@ import { fetchConsoles, setKvStore, UpstreamHTTPError, InvalidFileLinkError } fr
 import { CORS, json, ALL_SOURCES, enabledSources } from "./shared.js";
 import { getRuntimeMode, effectiveSources, baseModeLabel, adminPageResponse, handleAdmin } from "./admin.js";
 import { warmAll } from "./warm.js";
+import { handleWarmStatus } from "./warmstatus.js";
 import {
   handleGames, handleSearch, handleLookup, handleResolve,
   handleNswGames, handleNswSearch, handleNswLookup, handleNswResolve, handleNswDownloadNotAllowed,
@@ -64,6 +66,8 @@ function errorResponse(e, kind = "page") {
 function infoResponse(enabled, adminEnabled) {
   const endpoints = {
     "GET /api/ping": "ตรวจสถานะ API (รายงาน sources ที่เปิดใน deployment นี้)",
+    "GET /status": "หน้าสถานะแคช Cron: อุ่นแล้วกี่หมวด สดแค่ไหน ใช้โควตาเขียน KV เท่าไร (เปิดในเบราว์เซอร์, รีเฟรชเองทุก 2 นาที)",
+    "GET /api/warm-status": "สถานะแคช Cron แบบ JSON (ข้อมูลชุดเดียวกับหน้า /status)",
     "GET /api/consoles": "รายชื่อหมวดเครื่องเกมทั้งหมด",
     "GET /api/games?console={slug}&page={n}&q={คำ}": "รายการเกมของหมวด (แบ่งหน้า, กรองด้วย q ได้)",
     "GET /api/search?q={คำ}": "ค้นหาเกมทั้งเว็บ",
@@ -147,6 +151,10 @@ export default {
     }
     if (p === "/api/admin/status" || p === "/api/admin/mode") {
       return await handleAdmin(request, env, p);
+    }
+    // หน้า/endpoint สถานะแคช Cron — จัดการก่อน gate GET และการเลือก source เหมือน /admin (ไม่ใช้ ?source=)
+    if (p === "/status" || p === "/api/warm-status") {
+      return await handleWarmStatus(request, env, p);
     }
     if (request.method !== "GET") {
       return json({ error: "รองรับเฉพาะ GET/OPTIONS (ยกเว้น POST /api/admin/mode)" }, 405);

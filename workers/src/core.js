@@ -128,7 +128,8 @@ export async function cachePutJson(url, obj) {
 let _kv = null;
 export function setKvStore(kv) { _kv = kv && typeof kv.get === "function" ? kv : null; }
 
-const KV_TTL = 43200;  // วินาที (12 ชม.) — sweep หมุนอุ่นครบทุกหมวดใน ~9 ชม. TTL จึงต้องยาวกว่ารอบหมุน
+export const KV_TTL = 43200;  // วินาที (12 ชม.) — sweep หมุนอุ่นครบทุกหมวดใน ~9 ชม. TTL จึงต้องยาวกว่ารอบหมุน
+// (export เพื่อให้ warmstatus.js คำนวณ "เวลาที่เขียนล่าสุด" จาก expiration ของ key ได้ตรงกันเสมอ)
 // เพื่อไม่ให้หน้าไกล ๆ หมดอายุก่อนรอบอุ่นถัดไปจะเขียนทับ (ถ้า Cron ทำงานปกติ ข้อมูลเก่าจริงไม่เกิน ~9 ชม.
 // หรือ ~1 ชม. สำหรับหมวดยอดนิยม — TTL ยาวเป็นตัวกันข้อมูลหายตอนรอบอุ่นพลาดซ้ำ ๆ เท่านั้น)
 

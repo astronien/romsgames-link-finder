@@ -1,17 +1,21 @@
-// warmstatus.js — หน้า/endpoint รายงานสถานะแคช Cron (อ่านอย่างเดียว ไม่เขียน KV เลย)
+// warmstatus.js — หน้า/endpoint รายงานสถานะแคช Cron (หน้านี้อ่านอย่างเดียว ไม่เขียน KV เอง)
 //
-// ที่มาของข้อมูล: KV list คืน "expiration" ของทุก key — ตัวอุ่น (warm.js) เขียนแคชด้วย TTL
-// 12 ชม. เสมอ (KV_TTL ใน core.js) เวลาที่เขียนครั้งล่าสุดจึงคำนวณย้อนได้ = expiration − 12 ชม.
-// ทำให้รู้ว่า "แคชไปถึงไหนแล้ว สดแค่ไหน ใช้โควตาเขียนเท่าไร" โดยไม่ต้องเขียน key สถานะเพิ่ม
-// (ถ้าให้ cron เขียน key สถานะทุกรอบ จะกินโควตาเขียน 1,000/วัน ที่ต้องเก็บไว้ให้งานอุ่นแคชจริง)
+// ที่มาของข้อมูล 2 ส่วน:
+//   1) KV list คืน "expiration" ของทุก key — ตัวอุ่น (warm.js) เขียนแคชด้วย TTL 12 ชม. เสมอ
+//      เวลาที่เขียนครั้งล่าสุดจึงคำนวณย้อนได้ = expiration − 12 ชม. → รู้ว่าแคชสดแค่ไหน ใช้โควตาเขียนเท่าไร
+//   2) key "warm:stats" ที่ warm.js รวมทุกรอบอุ่น — จำนวนเกมในหน้าแรกที่อุ่นแล้วต่อเครื่อง (g)
+//      ขนาดคลังเป็นหน้า (p) และจำนวนเกมทั้งคลังที่แหล่งรายงาน (r เฉพาะ gbdev) จับคู่กับ catalog ใน KV
+//      เพื่อโชว์ "อุ่นแล้วกี่เครื่อง เครื่องละกี่เกม" โดยไม่ต้องอ่าน key หน้าลิสต์ทุกใบ (จะเกินเพดาน subrequest)
+//      (ถ้าให้ cron เขียน key สถานะทุกรอบ จะกินโควตาเขียน 1,000/วัน — warm.js เขียนเฉพาะเมื่อตัวเลขเปลี่ยน)
 //
 // endpoint:
 //   GET /status          → หน้า HTML ภาษาไทย (เบราว์เซอร์รีเฟรชตัวเองทุก 2 นาที)
 //   GET /api/warm-status → ข้อมูลชุดเดียวกันเป็น JSON (เอาไปตรวจอัตโนมัติ/วาดกราฟต่อได้)
-// การดู 1 ครั้งใช้ KV ~4-6 ครั้ง (list 1-2 + อ่าน catalog 3) — เทียบกับโควตาอ่าน 100,000/วัน
+// การดู 1 ครั้งใช้ KV ~5-7 ครั้ง (list 1-2 + อ่าน catalog 3 + key สถานะ 1) — เทียบกับโควตาอ่าน 100,000/วัน
 // ถือว่าไม่มีผล และผลถูก cache ไว้ใน isolate 60 วินาที กันกดรีเฟรชรัวแล้ว list ซ้ำเร็วเกินจำเป็น
 
 import { setKvStore, kvGetJson, kvKeyConsoles, KV_TTL } from "./core.js";
+import { STATS_KEY } from "./warm.js";
 import { CORS, enabledSources } from "./shared.js";
 import * as nsw from "./sources/nswpedia.js";
 import * as rf from "./sources/romsfun.js";
@@ -39,6 +43,10 @@ function fmtAge(min) {
   if (min < 60) return Math.round(min) + " นาที";
   if (min < 60 * 24) return Math.round(min / 60) + " ชม.";
   return Math.round(min / (60 * 24)) + " วัน";
+}
+
+function fmtNum(n) {
+  return (Number(n) || 0).toLocaleString("en-US");
 }
 
 function esc(s) {
@@ -151,6 +159,7 @@ export async function collectWarmStatus(env) {
   let writesLastHour = 0;
   for (const k of keys) {
     const name = k.name.startsWith("warm:") ? k.name.slice(5) : k.name;
+    if (name === "stats") continue;   // key ตัวนับเกมต่อเครื่อง — อ่านแยกเฉพาะเจาะจงในขั้น 5 ไม่นับรวมตรงนี้
     expByName.set(name, k.expiration);
     const info = parseWarmKey(name);
     const label = SRC_LABEL[info.src] || info.src || "อื่น ๆ";
@@ -177,15 +186,17 @@ export async function collectWarmStatus(env) {
     }
   }
 
-  // 3) catalog ล่าสุดของแต่ละแหล่ง (อ่านจาก KV ที่ hot เขียนไว้ · nsw เป็นค่าคงที่ในโค้ด) → ใช้นับความครอบคลุม
+  // 3) catalog ล่าสุดของแต่ละแหล่ง (อ่านจาก KV ที่ hot เขียนไว้ · nsw เป็นค่าคงที่ในโค้ด)
+  //    เก็บเป็น object เต็ม {slug, name, count} — ใช้ทั้งนับความครอบคลุมและจับคู่ "เกมทั้งคลัง" ต่อเครื่อง
   setKvStore(kv);
   const catalogs = {};
-  try { const c = await kvGetJson(kvKeyConsoles()); if (c && Array.isArray(c.consoles)) catalogs.romsgames = c.consoles.map((x) => x.slug).filter(Boolean); } catch { /* ยังไม่มี catalog → ครอบคลุมแสดง — */ }
-  try { const c = await kvGetJson(rf.kvKeyConsoles()); if (c && Array.isArray(c.consoles)) catalogs.romsfun = c.consoles.map((x) => x.slug).filter(Boolean); } catch { /* เช่นเดียวกัน */ }
-  try { const c = await kvGetJson(hh.kvKeyConsoles()); if (c && Array.isArray(c.consoles)) catalogs.gbdev = c.consoles.map((x) => x.slug).filter(Boolean); } catch { /* เช่นเดียวกัน */ }
-  try { const c = await nsw.fetchGenres(); if (c && Array.isArray(c.consoles)) catalogs.nswpedia = c.consoles.map((x) => x.slug).filter(Boolean); } catch { /* เช่นเดียวกัน */ }
+  try { const c = await kvGetJson(kvKeyConsoles()); if (c && Array.isArray(c.consoles)) catalogs.romsgames = c.consoles; } catch { /* ยังไม่มี catalog → ครอบคลุมแสดง — */ }
+  try { const c = await kvGetJson(rf.kvKeyConsoles()); if (c && Array.isArray(c.consoles)) catalogs.romsfun = c.consoles; } catch { /* เช่นเดียวกัน */ }
+  try { const c = await kvGetJson(hh.kvKeyConsoles()); if (c && Array.isArray(c.consoles)) catalogs.gbdev = c.consoles; } catch { /* เช่นเดียวกัน */ }
+  try { const c = await nsw.fetchGenres(); if (c && Array.isArray(c.consoles)) catalogs.nswpedia = c.consoles; } catch { /* เช่นเดียวกัน */ }
 
-  // 4) ความครอบคลุมต่อแหล่ง + ความคืบหน้าของ sweep (หมวดที่เหลือหลังตัดหมวด hot ออก — เหมือน buildSweepItems)
+  // 4) ความครอบคลุมต่อแหล่ง (อุ่นหน้า 1 แล้วกี่หมวด) + ขนาดคลังรวมของแหล่ง (จาก count ใน catalog)
+  //    + ความคืบหน้าของ sweep (หมวดที่เหลือหลังตัดหมวด hot ออก — เหมือน buildSweepItems)
   const wants = parseWarmConsoles(env);
   const coverage = [];
   let sweepTotal = 0, sweepWarmed = 0;
@@ -195,12 +206,14 @@ export async function collectWarmStatus(env) {
     const list = catalogs[src] || null;
     const warmedSet = warmedP1[short] || new Set();
     const hotSet = new Set(wants[src] || []);   // WARM_CONSOLES ใช้ชื่อแหล่งเต็ม (เช่น romsgames:gba) ตรงกับ src ของลูปนี้
-    let total = null, warmed = null;
+    let total = null, warmed = null, library = null;
     if (list) {
       total = list.length;
-      warmed = list.filter((s) => warmedSet.has(s)).length;
-      for (const slug of list) {
-        if (hotSet.has(slug)) continue;
+      warmed = list.filter((c) => warmedSet.has(c.slug)).length;
+      library = list.reduce((s, c) => s + (Number(c && c.count) || 0), 0);
+      for (const c of list) {
+        const slug = String((c && c.slug) || "");
+        if (!slug || hotSet.has(slug)) continue;
         sweepTotal++;
         if (warmedSet.has(slug)) sweepWarmed++;
       }
@@ -210,11 +223,61 @@ export async function collectWarmStatus(env) {
       keys: (per[src] && per[src].keys) || 0,
       consoles_total: total,
       consoles_warmed_p1: warmed,
+      library_games: library,
     });
   }
 
-  // 5) ความคืบหน้าของ sweep — หมุนครบทุกหมวดภายใน shards ชั่วโมง (คิดแบบเดียวกับ warm.js)
-  const perRun = Math.max(1, Math.min(parseInt(env.WARM_PER_RUN, 10) || 11, 24));
+  // 5) เกมต่อเครื่อง — อ่าน key stats ที่ warm.js รวมไว้ทุกรอบอุ่น (1 ครั้ง) แล้วจับคู่ความสด
+  //    กับ expiration ของ key หน้าลิสต์จริงใน KV + จำนวนเกมทั้งคลังจาก catalog ของแหล่งนั้น
+  const statsRaw = await kvGetJson(STATS_KEY);
+  const catByShort = {};
+  for (const [src, arr] of Object.entries(catalogs)) {
+    catByShort[SRC_SHORT[src] || src] = new Map((arr || []).map((c) => [String(c.slug), c]));
+  }
+  const perConsole = [];
+  let gamesCachedTotal = 0, consolesFresh = 0, libraryWarmedTotal = 0;
+  for (const [id, eRaw] of Object.entries((statsRaw && statsRaw.consoles) || {})) {
+    const e = eRaw || {};
+    const i = id.indexOf(":");
+    const short = i >= 0 ? id.slice(0, i) : id;
+    const slug = i >= 0 ? id.slice(i + 1) : "";
+    const src = SRC_LABEL[short] || short;
+    if (!enabled.includes(src)) continue;   // worker ตัวนี้ไม่เปิดแหล่งนั้น (เช่น ตัวแจกเหลือ gbdev) → ไม่แสดง
+    const exp = expByName.get(listingKey(short, slug));
+    const fresh = exp !== undefined;        // key หน้าลิสต์ยังอยู่ใน KV = เปิดหมวดนี้ได้จริงจากแคช
+    const cat = (catByShort[short] && catByShort[short].get(slug)) || null;
+    const total = e.r != null ? e.r : (cat && cat.count != null ? cat.count : null);
+    const g = Number(e.g) || 0;
+    if (fresh) {
+      gamesCachedTotal += g;
+      consolesFresh++;
+      if (total) libraryWarmedTotal += total;
+    }
+    perConsole.push({
+      id,
+      source: src,
+      slug,
+      name: (cat && cat.name) || "",
+      games_cached: g,
+      pages_seen: e.p != null ? e.p : null,
+      total_games: total,
+      fresh,
+      age_min: fresh ? Math.round(ageMinutes(exp, nowMs)) : null,
+      captured_min: e.t ? Math.max(0, Math.round((nowMs - e.t) / 60000)) : null,
+    });
+  }
+  const srcOrder = (x) => ["romsgames", "romsfun", "nswpedia", "gbdev"].indexOf(x.source);
+  perConsole.sort((a, b) => srcOrder(a) - srcOrder(b) || b.games_cached - a.games_cached);
+  const games = {
+    tracked: perConsole.length,
+    fresh: consolesFresh,
+    cached_total: gamesCachedTotal,
+    library_of_warmed_total: libraryWarmedTotal || null,
+    consoles: perConsole,
+  };
+
+  // 6) ความคืบหน้าของ sweep — หมุนครบทุกหมวดภายใน shards ชั่วโมง (คิดแบบเดียวกับ warm.js)
+  const perRun = Math.max(1, Math.min(parseInt(env.WARM_PER_RUN, 10) || 10, 24));
   const slots = Math.max(1, parseInt(env.WARM_SLOTS, 10) || 2);
   const sweep = {
     enabled: String(env.WARM_SWEEP) !== "0",
@@ -227,7 +290,7 @@ export async function collectWarmStatus(env) {
     percent: sweepTotal > 0 ? Math.round((sweepWarmed / sweepTotal) * 100) : null,
   };
 
-  // 6) หมวดยอดนิยม (hot อุ่นทุกชั่วโมง) — แสดงความสดรายหมวด
+  // 7) หมวดยอดนิยม (hot อุ่นทุกชั่วโมง) — แสดงความสดรายหมวด
   const hot = [];
   for (const full of Object.keys(wants)) {
     const short = SRC_SHORT[full] || full;
@@ -242,7 +305,7 @@ export async function collectWarmStatus(env) {
     }
   }
 
-  // 7) ประมาณการใช้โควตาเขียน — key ที่ถูกเขียนใน 1 ชม.ที่ผ่านมา × 24
+  // 8) ประมาณการใช้โควตาเขียน — key ที่ถูกเขียนใน 1 ชม.ที่ผ่านมา × 24
   //    (hot เขียนชุดเดิมทุกชั่วโมง + sweep เขียนหมวดคนละชุดทุกชั่วโมง → คูณ 24 ได้ใกล้เคียงของจริง)
   const estimatedPerDay = writesLastHour * 24;
   return {
@@ -251,7 +314,7 @@ export async function collectWarmStatus(env) {
     ttl_hours: KV_TTL / 3600,
     enabled_sources: enabled,
     totals: {
-      keys: keys.length,
+      keys: keys.length - (statsRaw ? 1 : 0),   // ตัด key stats ออกจากจำนวน key แคช (ถ้ามีใน KV)
       fresh_1h: buckets.h1,
       ok_3h: buckets.h3,
       old_9h: buckets.h9,
@@ -275,6 +338,7 @@ export async function collectWarmStatus(env) {
       }))
       .sort((a, b) => b.keys - a.keys),
     coverage,
+    games,
     sweep,
     hot,
   };
@@ -325,9 +389,9 @@ function statusHtml(st) {
   h2 { font-size: 15px; margin: 0 0 10px; color: #33465a; }
   .sub { color: #51606f; font-size: 14px; margin: 0 0 20px; }
   .card { background: #fff; border: 1px solid #d9e1e8; border-radius: 12px; padding: 18px; margin-bottom: 14px; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
   .stat { background: #fff; border: 1px solid #d9e1e8; border-radius: 12px; padding: 14px; text-align: center; }
-  .num { font-size: 20px; font-weight: 700; }
+  .num { font-size: 19px; font-weight: 700; }
   .lbl { font-size: 12px; color: #51606f; margin-top: 4px; }
   .bar { height: 10px; border-radius: 6px; background: #e3eaf1; overflow: hidden; }
   .fill { height: 100%; border-radius: 6px; }
@@ -368,15 +432,32 @@ function statusHtml(st) {
   }
 
   const t = st.totals;
+  const g = st.games;
   const covRows = st.coverage.map((c) => {
     const covTxt = c.consoles_total === null
       ? "— (ยังไม่มี catalog ใน KV)"
-      : `${c.consoles_warmed_p1}/${c.consoles_total} หมวด`;
+      : `${c.consoles_warmed_p1}/${c.consoles_total} หมวด` + (c.library_games ? ` · ${fmtNum(c.library_games)} เกมในคลัง` : "");
     const covBar = c.consoles_total
       ? bar((c.consoles_warmed_p1 / c.consoles_total) * 100, "#0b6bcb")
       : '<span class="muted">—</span>';
     return `<tr><td><b>${esc(c.source)}</b></td><td>${c.keys}</td><td>${covTxt}</td><td style="width:28%">${covBar}</td></tr>`;
   }).join("");
+
+  const consoleRows = g.consoles.map((c) => {
+    const nm = c.name || c.slug;
+    const now = c.fresh
+      ? `<b>${fmtNum(c.games_cached)}</b> เกม` + (c.pages_seen && c.pages_seen > 1 ? ` <span class="muted">(หน้า 1 จาก ~${c.pages_seen})</span>` : "")
+      : `<span class="muted">${fmtNum(c.games_cached)} เกม (แคชหมดอายุ)</span>`;
+    const tot = c.total_games != null ? fmtNum(c.total_games) : "—";
+    const age = c.fresh
+      ? chip(fmtAge(c.age_min), true)
+      : chip("หมดอายุ — รอรอบอุ่นถัดไป", false);
+    return `<tr><td><b>${esc(nm)}</b><br><span class="muted">${esc(c.source)} · ${esc(c.slug)}</span></td><td>${now}</td><td>${tot}</td><td>${age}</td></tr>`;
+  }).join("");
+
+  const gamesSummary = g.library_of_warmed_total
+    ? `รวม <b>${fmtNum(g.cached_total)}</b> เกมเปิดได้ทันทีจาก ${g.fresh} เครื่อง · เครื่องที่อุ่นแล้วมีเกมในคลังรวมกัน ~${fmtNum(g.library_of_warmed_total)} เกม`
+    : `รวม <b>${fmtNum(g.cached_total)}</b> เกมเปิดได้ทันทีจาก ${g.fresh} เครื่อง`;
 
   const hotChips = st.hot.length
     ? st.hot.map((h) => chip(h.item + " · " + (h.fresh ? fmtAge(h.age_min) : "ยังไม่อุ่น"), h.fresh)).join("")
@@ -391,6 +472,8 @@ function statusHtml(st) {
 
   return head + `
 <div class="grid">
+  <div class="stat"><div class="num">${fmtNum(g.cached_total)}</div><div class="lbl">เกมเปิดได้ทันทีจากแคช</div></div>
+  <div class="stat"><div class="num">${g.fresh}/${g.tracked}</div><div class="lbl">เครื่องที่อุ่นหน้าแรกแล้ว</div></div>
   <div class="stat"><div class="num">${t.keys}</div><div class="lbl">key ในแคช</div></div>
   <div class="stat"><div class="num">${esc(fmtAge(t.newest_age_min))}</div><div class="lbl">อุ่นครั้งล่าสุด</div></div>
   <div class="stat"><div class="num">${st.writes.last_hour}</div><div class="lbl">เขียนใน 1 ชม.ที่ผ่านมา</div></div>
@@ -421,6 +504,19 @@ function statusHtml(st) {
 </div>
 
 <div class="card">
+  <h2>เกมต่อเครื่อง (นับจากหน้าที่ cron อุ่นล่าสุด)</h2>
+  <table>
+    <thead><tr><th>เครื่อง / หมวด</th><th>เกมเปิดได้ทันที</th><th>ทั้งคลัง</th><th>อุ่นเมื่อ</th></tr></thead>
+    <tbody>${consoleRows || `<tr><td colspan="4" class="muted">ยังไม่มีตัวนับ — จะเริ่มนับหลัง cron รอบแรกหลัง deploy (นาที 13) และครบทุกหมวดภายใน ~9 ชม.</td></tr>`}</tbody>
+  </table>
+  <div class="legend">${gamesSummary}</div>
+  <div class="legend">"เกมเปิดได้ทันที" = เกมในหน้าแรกของหมวดที่ cron อุ่นไว้ใน KV เปิด API หมวดนั้นแล้วตอบจากแคชทันที
+    · หน้าถัด ๆ ไปจะถูกแคชเองเมื่อมีคนเปิด
+    · "ทั้งคลัง" มาจาก catalog ของแหล่งนั้น (gbdev ใช้ผลรวมจาก API · nswpedia ไม่รายงานจำนวนรวมจึงขึ้น —)
+    · ตัวนับเก็บใน key เดียว (<code>warm:stats</code>) ที่ cron รวมทุกรอบอุ่น เขียนเฉพาะเมื่อตัวเลขเปลี่ยน</div>
+</div>
+
+<div class="card">
   <h2>ครอบคลุมต่อแหล่ง (หน้า 1 ของหมวดอุ่นไว้แล้ว)</h2>
   <table>
     <thead><tr><th>แหล่ง</th><th>key ในแคช</th><th>หมวดที่อุ่นหน้า 1</th><th></th></tr></thead>
@@ -444,6 +540,7 @@ function statusHtml(st) {
   โครงสร้าง cron ตาม [triggers] ใน wrangler.toml: hot นาที 13 ทุกชั่วโมง (catalog + หมวดยอดนิยม) ·
   sweep นาที 37 และ 49 (หมุนอุ่นหน้า 1 ของทุกหมวดทุกแหล่ง) ·
   "อุ่นครั้งล่าสุด" คำนวณจาก TTL คงเหลือของ key ใน KV — ระบบสถานะนี้อ่านอย่างเดียว ไม่เขียน KV เพิ่ม ·
+  ตัวนับเกมต่อเครื่องมาจาก key <code>warm:stats</code> ที่ cron รวมทุกรอบอุ่น ·
   ดูแบบ JSON ได้ที่ <code>/api/warm-status</code>
 </p>
 </div>

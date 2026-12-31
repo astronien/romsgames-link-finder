@@ -120,9 +120,9 @@ export async function cachePutJson(url, obj) {
 }
 
 // ---------------------------------------------------------------- cache ระดับโลก (KV) — อุ่นเครื่องล่วงหน้าด้วย Cron
-// ชั้นที่ 3 ของแคช: Cache API อยู่เฉพาะ datacenter (colo) ที่คำขอวิ่งเข้า — คนละ colo = คนละแคช
+// ชั้นที่ 3 ของแคช: Cache API อยู่เฉพาะ datacenter (colo) ที่คำขอวิ่งเข้า — คนละ colo = คลังแคช
 // ชั้นนี้เก็บ "ผลที่แกะแล้ว" (JSON ของหน้าลิสต์/catalog) ลง KV binding CONFIG_KV ตัวเดียวกับ dlstore
-// (key ของเราขึ้นต้น "warm:" ไม่ชนกับ key "dl:" ของลิงก์ดาวน์โหลด) — KV เห็นทั่วโลกทุก colo ใน ~10-50ms
+// (key ขึ้นต้นด้วย KV_PREFIX ไม่ชนกับ key "dl:" ของลิงก์ดาวน์โหลด) — KV เห็นทั่วโลกทุก colo ใน ~10-50ms
 // อ่าน: request ที่พลาด Map จะลอง KV ก่อนยิง upstream — เจอ = ตอบทันที ไม่ต้องไปเว็บต้นทาง ไม่โดนหน่วง
 // เขียน: ทำเฉพาะตอน warmAll() ใน warm.js (Cron ทุกชั่วโมง) เท่านั้น — คุมปริมาณเขียนไม่ให้เกินโควตา KV
 let _kv = null;
@@ -133,10 +133,17 @@ export const KV_TTL = 43200;  // วินาที (12 ชม.) — sweep ห�
 // เพื่อไม่ให้หน้าไกล ๆ หมดอายุก่อนรอบอุ่นถัดไปจะเขียนทับ (ถ้า Cron ทำงานปกติ ข้อมูลเก่าจริงไม่เกิน ~9 ชม.
 // หรือ ~1 ชม. สำหรับหมวดยอดนิยม — TTL ยาวเป็นตัวกันข้อมูลหายตอนรอบอุ่นพลาดซ้ำ ๆ เท่านั้น)
 
+// prefix ของ key แคชอุ่น — warmstatus.js import ค่านี้ไป list ด้วย ต้องตรงกันเสมอ
+// v2 (1 ม.ค. 2027): bump จาก "warm:" เพื่อเพิกถอนแคชชุดเก่าที่แกะภาพปกผิด (ปกซ้ำ/ปกไม่ตรงชื่อเกม)
+// ทันทีหลัง deploy — ข้อมูลเก่าถูกทิ้งให้หมดอายุเอง (ไม่ใช้โควตาเขียน) ระบบอุ่นใหม่ด้วย parser ตัวใหม่
+// ภายในรอบ cron (hot ≤1 ชม. · sweep ครบทุกหมวด ~9 ชม.) ช่วงว่าง API จะยิงหน้าจริงเอง ข้อมูลถูกต้องเสมอ
+// (ครั้งต่อไปที่ต้องการ invalidates ทั้งชุด ให้เปลี่ยน v2 → v3)
+export const KV_PREFIX = "warm2:";
+
 export async function kvGetJson(key) {
   if (!_kv) return undefined;
   try {
-    const raw = await _kv.get("warm:" + key);
+    const raw = await _kv.get(KV_PREFIX + key);
     return raw ? JSON.parse(raw) : undefined;
   } catch { /* KV ขัดข้อง → ถือว่า miss ใช้ชั้นเดิมต่อ */ }
   return undefined;
@@ -144,7 +151,7 @@ export async function kvGetJson(key) {
 
 export async function kvPutJson(key, obj) {
   if (!_kv || obj === undefined || obj === null) return;
-  try { await _kv.put("warm:" + key, JSON.stringify(obj), { expirationTtl: KV_TTL }); }
+  try { await _kv.put(KV_PREFIX + key, JSON.stringify(obj), { expirationTtl: KV_TTL }); }
   catch { /* เกินโควตา/เขียนไม่ได้ → ข้าม ยังมีแคช Map + Cache API ค้ำอยู่ */ }
 }
 
@@ -205,6 +212,27 @@ export const RE_CARD_BLOCK = /<a href="\/([a-z0-9-]+-rom-[a-z0-9-]+)\/"[\s\S]*?<
 export const RE_CARD_IMG = /src="(https:\/\/cache\.downloadroms\.io\/[^"]+\.(?:jpe?g|png|webp|gif))"/;
 export const RE_CARD_TITLE = /class="ml-2[^"]*">\s*([\s\S]*?)<\/div>/;
 export const RE_CARD_ALT = /alt="([^"]*)"/;
+const RE_IMG_TAG_ANY = /<img[^>]*>/gi;
+
+// URL รูปจริงจากแท็ก <img> — รองรับ lazy-load: ถ้า src เป็น data: URI (placeholder) ให้ใช้ data-src* แทน
+// (ถ้าต้นทาง lazy-load โดยให้ src เป็นรูป placeholder ตัวเดียวกันทั้งหน้า ทุกการ์ดจะได้ปกซ้ำกันหมด)
+function imgSrcFromTag(tag) {
+  const grab = (attr) => {
+    const m = new RegExp("\\s" + attr + "=[\"']([^\"']+)[\"']", "i").exec(tag);
+    return m && m[1] && !/^data:/i.test(m[1].trim()) ? m[1].trim() : "";
+  };
+  return grab("data-src") || grab("data-lazy-src") || grab("data-original") || grab("src");
+}
+
+// รูปปกของการ์ด — บล็อกคือ "ใน anchor ของเกมนั้นเอง" จึงไม่มีทางหยิบรูปการ์ดอื่นมาให้
+// เลือก data-src (lazy) ก่อน src เสมอ กัน placeholder รูปเดียวกันทั้งหน้า (ปกซ้ำทุกการ์ด)
+function pickCardImg(block) {
+  for (const t of block.matchAll(RE_IMG_TAG_ANY)) {
+    const u = imgSrcFromTag(t[0]);
+    if (u) return u;
+  }
+  return "";
+}
 
 export const RE_CONSOLE_CARD = new RegExp(
   'href="/roms/([a-z0-9-]+)/"[^>]*>' +
@@ -253,14 +281,14 @@ export function parseGameCards(html) {
     if (!t) continue;   // ลิงก์ปุ่มชิปท้ายหน้าไม่มีการ์ดชื่อ → ข้าม
     const title = t[1].replace(/<[^>]+>/g, " ");
     const clean = htmlUnescape(title).replace(/\s+/g, " ").trim();
-    const img = RE_CARD_IMG.exec(block);
+    const img = pickCardImg(block);
     const alt = RE_CARD_ALT.exec(block);
     seen.add(slug);
     games.push({
       slug,
       url: "/" + slug + "/",
       title: clean || (alt ? alt[1] : slug.replace(/-/g, " ")),
-      thumb: img ? htmlUnescape(img[1]) : "",
+      thumb: img ? htmlUnescape(img) : "",
     });
   }
   return games;

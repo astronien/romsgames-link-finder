@@ -72,11 +72,13 @@ export function isRomsfunUrl(url) {
 
 // ---------------------------------------------------------------- parsers
 // ลิงก์เกมรูปเดียว: /roms/<console>/<game>.html (ใช้ได้ทั้งหน้า listing, ผลค้นหา, หน้าเกม)
+// inner ยาวถึง 900 — anchor รูปที่ <img> มี srcset/attr เยอะจนเกิน 400 เคยถูกตัดทั้ง anchor หลุดไป
 const RE_GAME_ANCHOR =
-  /<a\s+href=["'](?:https?:\/\/romsfun\.com)?\/roms\/([a-z0-9-]+)\/([a-z0-9-]+)\.html["']([^>]*)>([\s\S]{0,400}?)<\/a>/gi;
+  /<a\s+href=["'](?:https?:\/\/romsfun\.com)?\/roms\/([a-z0-9-]+)\/([a-z0-9-]+)\.html["']([^>]*)>([\s\S]{0,900}?)<\/a>/gi;
 const RE_CONSOLE_CARD =
   /<a\s+href=["'](?:https?:\/\/romsfun\.com)?\/roms\/([a-z0-9-]+)\/["'][^>]*>([\s\S]{0,2600}?)<\/a>/gi;
 const RE_IMG_SRC = /<img[^>]+src="([^"]+)"/;
+const RE_IMG_TAG_ANY = /<img[^>]*>/gi;
 const RE_TITLE_ATTR = /\stitle="([^"]+)"/;
 const RE_TYPE_TIP = /data-tip="Type:\s*([^"—]+?)(?:\s*[—-]\s*all consoles)?\s*"/;
 const RE_PAGE_LINKS = /\/roms\/[a-z0-9-]+\/page\/(\d+)/g;
@@ -91,6 +93,25 @@ const RE_WP_JSON_ROM = /wp-json\/wp\/v2\/rom\/(\d+)/;
 const RE_TOTAL_RESULTS = /Found\s+([\d,]+)\s+results/i;
 
 function stripTags(s) { return htmlUnescape(String(s).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim(); }
+
+// URL รูปจริงจากแท็ก <img> — รองรับ lazy-load: ถ้า src เป็น data: URI (placeholder) ให้ใช้ data-src* แทน
+// (ถ้าต้นทาง lazy-load โดยให้ src เป็นรูป placeholder ตัวเดียวกันทั้งหน้า ทุกการ์ดจะได้ปกซ้ำกันหมด)
+function imgSrcFromTag(tag) {
+  const grab = (attr) => {
+    const m = new RegExp("\\s" + attr + "=[\"']([^\"']+)[\"']", "i").exec(tag);
+    return m && m[1] && !/^data:/i.test(m[1].trim()) ? m[1].trim() : "";
+  };
+  return grab("data-src") || grab("data-lazy-src") || grab("data-original") || grab("src");
+}
+
+// รูปปกแรกที่ใช้ได้จาก inner ของ anchor — anchor ห่อรูปของเกมนั้นเอง จึงไม่มีทางข้ามไปการ์ดอื่น
+function pickThumb(inner) {
+  for (const t of inner.matchAll(RE_IMG_TAG_ANY)) {
+    const u = imgSrcFromTag(t[0]);
+    if (u) return u;
+  }
+  return "";
+}
 
 // การ์ดเกมจากหน้า listing (rf-mini) / ผลค้นหา (rf-li) — ทั้งสองแบบมี anchor ชี้ .html หลายตัว
 // ต่อ URL เดียว: ใช้ anchor ที่มี <h3> เป็นตัวตั้ง (title) แล้วอ่าน thumb/type/ขนาด/ยอดโหลดจากรอบ ๆ
@@ -108,9 +129,9 @@ export function parseRfCards(html) {
     }
     // 2 แบบ anchor ต่อ URL: (1) thumb-anchor — inner มี <img> (title อยู่ใน title=/alt)
     //                   (2) title-anchor — inner เป็นข้อความล้วน (h3/rf-li-title ครอบอยู่ข้างนอก)
-    const img = RE_IMG_SRC.exec(m[4]);
+    const img = pickThumb(m[4]);
     if (img) {
-      if (!rec.thumb) rec.thumb = htmlUnescape(img[1]);
+      if (!rec.thumb) rec.thumb = htmlUnescape(img);
       if (!rec.title) {
         const ta = RE_TITLE_ATTR.exec(m[3]);
         const alt = /alt="([^"]+)"/.exec(m[4]);

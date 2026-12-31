@@ -55,10 +55,13 @@ export function isNswUrl(url) {
 
 // ---------------------------------------------------------------- parsers
 const RE_CARD_ANCHOR =
-  /<a\s+href=["'](?:https?:\/\/nswpedia\.com)?\/nintendo-switch-roms\/([a-z0-9-]+)\/([a-z0-9-]+)\/?["'][^>]*>([\s\S]{0,200}?)<\/a>/gi;
+  /<a\s+href=["'](?:https?:\/\/nswpedia\.com)?\/nintendo-switch-roms\/([a-z0-9-]+)\/([a-z0-9-]+)\/?["'][^>]*>([\s\S]{0,600}?)<\/a>/gi;
 const RE_CARD_H2 = /<h2[^>]*>([\s\S]*?)<\/h2>/;
 const RE_VERSION = /class="caption-1 version">\s*([\s\S]*?)\s*<\/div>/;
-const RE_IMG_TAG = /<img[^>]+src="([^"]+)"[^>]*>/g;
+const RE_IMG_TAG_ANY = /<img[^>]*>/gi;
+// anchor รูปของการ์ด (href ชี้หน้าเกมเดียวกับ anchor ชื่อ) — inner ยาวถึง 900 พอสำหรับ <img> ที่มี srcset
+const RE_IMG_ANCHOR =
+  /<a\s[^>]*?href=["']([^"']*\/nintendo-switch-roms\/[a-z0-9-]+\/[a-z0-9-]+\/?(?:\?[^"']*)?)["'][^>]*>([\s\S]{0,900}?)<\/a>/gi;
 const RE_PAGE_LINKS =
   /href=["'](?:https?:\/\/nswpedia\.com)?\/nintendo-switch-roms(?:\/[a-z0-9-]+)?\/page\/(\d+)["']/gi;
 const RE_DL_LINK = /href=["'](?:https?:\/\/nswpedia\.com)?(\/download\/[a-z0-9-]+-\d+)\/?["']/i;
@@ -69,11 +72,32 @@ const RE_OG_TITLE = /property="og:title" content="([^"]+)"/i;
 const RE_OG_IMAGE = /property="og:image" content="([^"]+)"/i;
 const RE_H1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i;
 
+// URL รูปจริงจากแท็ก <img> — รองรับ lazy-load: ถ้า src เป็น data: URI (placeholder) ให้ใช้ data-src* แทน
+// (ถ้าต้นทาง lazy-load โดยให้ src เป็นรูป placeholder ตัวเดียวกันทั้งหน้า ทุกการ์ดจะได้ปกซ้ำกันหมด)
+function imgSrcFromTag(tag) {
+  const grab = (attr) => {
+    const m = new RegExp("\\s" + attr + "=[\"']([^\"']+)[\"']", "i").exec(tag);
+    return m && m[1] && !/^data:/i.test(m[1].trim()) ? m[1].trim() : "";
+  };
+  return grab("data-src") || grab("data-lazy-src") || grab("data-original") || grab("src");
+}
+
 // การ์ดเกมจากหน้า listing / ผลค้นหา — การ์ดจริงมี 2 anchor (รูป + ชื่อ) ชี้ URL เดียวกัน
-// ใช้ anchor ที่มี <h2> เป็นตัวตั้ง (title + หารูปย้อนหลัง) แล้วอ่าน meta (format/size) ถัดไป
+// ใช้ anchor ที่มี <h2> เป็นตัวตั้ง (title) แล้วผูกปกจาก "anchor รูปของเกมเดียวกัน" เสมอ
+// (เดิมเดาปกจากตำแหน่ง: หยิบรูปล่าสุดก่อนถึงหัวข้อ ย้อนหลัง 700 ตัวอักษร — ถ้าการ์ดมีไอคอน/ป้ายรูปอื่นคั่น
+//  หรือ DOM สลับลำดับ จะหยิบรูปของการ์ดข้าง ๆ มาให้ = ปกซ้ำ ๆ / ปกไม่ตรงชื่อ แม้ชื่อและลิงก์โหลดจะถูก)
 export function parseNswCards(html) {
   const order = [];
   const bySlug = new Map();
+  const imgByHref = new Map();   // "<genre>/<slug>" → URL ปก (จาก anchor รูปของเกมนั้นเอง)
+  for (const m of html.matchAll(RE_IMG_ANCHOR)) {
+    const pm = /\/nintendo-switch-roms\/([a-z0-9-]+)\/([a-z0-9-]+)/.exec(m[1]);
+    if (!pm || pm[1] === "page") continue;   // ลิงก์แบ่งหน้า /page/N — ไม่มีปก
+    let img = "";
+    for (const t of m[2].matchAll(RE_IMG_TAG_ANY)) img = imgSrcFromTag(t[0]) || img;
+    if (img) imgByHref.set(pm[1] + "/" + pm[2], htmlUnescape(img));
+  }
+  let prevTitleEnd = 0;   // ท้าย anchor ชื่อของการ์ดก่อนหน้า — กันหน้าต่างย้อนหลังข้ามไปการ์ดอื่น
   for (const m of html.matchAll(RE_CARD_ANCHOR)) {
     const genre = m[1], slug = m[2];
     if (genre === "page") continue;   // ลิงก์แบ่งหน้า /page/N เข้ารูปการ์ด — ข้าม
@@ -86,10 +110,12 @@ export function parseNswCards(html) {
     const h2 = RE_CARD_H2.exec(m[3]);
     if (!h2) continue;   // anchor รูป — รอ anchor ชื่อเป็นตัวหลัก
     if (!rec.title) rec.title = htmlUnescape(h2[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    if (!rec.thumb) rec.thumb = imgByHref.get(genre + "/" + slug) || "";
     if (!rec.thumb) {
-      const back = html.slice(Math.max(0, m.index - 700), m.index);
+      // fallback: รูปวางนอก anchor — มองย้อนหลังเฉพาะช่วง "ในการ์ดตัวเอง" เท่านั้น ไม่ข้ามการ์ดก่อนหน้า
+      const back = html.slice(Math.max(prevTitleEnd, m.index - 700), m.index);
       let img = "";
-      for (const im of back.matchAll(RE_IMG_TAG)) img = im[1];
+      for (const t of back.matchAll(RE_IMG_TAG_ANY)) img = imgSrcFromTag(t[0]) || img;
       if (img) rec.thumb = htmlUnescape(img);
     }
     if (!rec.format) {
@@ -101,6 +127,7 @@ export function parseNswCards(html) {
         if (sm) rec.size = sm[1].replace(/\s+/, " ").toUpperCase();
       }
     }
+    prevTitleEnd = m.index + m[0].length;
   }
   return order.map((r) => ({
     slug: `${r.genre}/${r.slug}`,

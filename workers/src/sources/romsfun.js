@@ -16,7 +16,7 @@
 // โมเดลการโหลด: resolve คืนลิงก์ CDN ตรงต่อไฟล์ — โฮสต์ไม่บังคับ Referer และรองรับ Range (206)
 // จึงโหลดเองได้ หรือผ่าน /api/download?source=romsfun (สตรีมต่อเนื่อง) ก็ได้
 
-import { httpGetText, htmlUnescape, UpstreamHTTPError } from "../core.js";
+import { httpGetText, cachedText, htmlUnescape, UpstreamHTTPError } from "../core.js";
 
 export let RF_BASE = "https://romsfun.com";
 export function setRfBase(url) { RF_BASE = String(url).replace(/\/+$/, ""); }   // [test-only]
@@ -47,6 +47,8 @@ async function throttle() {
   _lastHit = Date.now();
 }
 async function getText(url) {
+  const cached = await cachedText(url);   // เจอใน cache datacenter → ใช้เลย ไม่ throttle
+  if (cached !== undefined) return cached;
   await throttle();
   try {
     return await httpGetText(url);
@@ -76,7 +78,7 @@ const RE_CONSOLE_CARD =
   /<a\s+href=["'](?:https?:\/\/romsfun\.com)?\/roms\/([a-z0-9-]+)\/["'][^>]*>([\s\S]{0,2600}?)<\/a>/gi;
 const RE_IMG_SRC = /<img[^>]+src="([^"]+)"/;
 const RE_TITLE_ATTR = /\stitle="([^"]+)"/;
-const RE_TYPE_TIP = /data-tip="Type:\s*([^"—]+?)(?:\s*[—-]\s*all consoles)?\s*"/;
+const RE_TYPE_TIP = /data-tip="Type:\s*([^—]+?)(?:\s*[—-]\s*all consoles)?\s*"/;
 const RE_PAGE_LINKS = /\/roms\/[a-z0-9-]+\/page\/(\d+)/g;
 const RE_DL_LINK = /<a\s[^>]*?href=["'](?:https?:\/\/romsfun\.com)?\/download\/([a-z0-9-]+-\d+)\/?["']/i;
 const RE_DL_ROW =

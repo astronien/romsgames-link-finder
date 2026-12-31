@@ -6,7 +6,8 @@
 //   - เซิร์ฟเวอร์ไฟล์ของเว็บต้นทางบังคับว่า request ต้องมี header Referer
 //     open_file_stream() จึงแนบ Referer ให้เสมอ (คำขอหน้าเว็บ/ค้นหา/ขอลิงก์ก็แนบให้ด้วย
 //     เพื่อให้ทราฟฟิกสมจริงเหมือนเปิดเว็บในเบราว์เซอร์ปกติ)
-//   - cache ผล 15 นาที (Map ระดับ isolate) + หน่วง 300ms/คำขอ เพื่อความสุภาพต่อเว็บต้นทาง
+//   - cache ผล 15 นาที 2 ชั้น: Map ระดับ isolate + Cache API ระดับ datacenter (อยู่ข้าม isolate
+//     เปิดซ้ำ/เปลี่ยนหน้าจึงเร็วขึ้นมาก ไม่ต้องยิงเว็บต้นทางใหม่ทุกครั้ง) + หน่วง 300ms/คำขอ เพื่อความสุภาพต่อเว็บต้นทาง
 //
 // ข้อดีบน Workers: การส่ง response.body ต่อจาก fetch ของ upstream เป็น streaming
 // แท้ ๆ (ไม่ buffer ทั้งไฟล์) และไม่มี maxDuration ตัดสายกลางทางแบบ serverless
@@ -78,6 +79,54 @@ async function throttle() {
   _lastHit = Date.now();
 }
 
+// ---------------------------------------------------------------- cache ข้าม isolate (Cache API ของ Cloudflare)
+// เดิม cache มีแค่ Map ระดับ isolate — พอ isolate ถูกรีไซเคิล (ผู้ใช้ใหม่/colo ใหม่/หลับไปนิด)
+// ต้องยิงเว็บต้นทางใหม่เสมอ ทำให้กว่ารายการเกมจะแสดงต้องรอทริป upstream ทุกครั้ง
+// ชั้นนี้เก็บต่อ datacenter แชร์กันทุก isolate TTL เท่า CACHE_TTL — เจอใน cache = ตอบทันที
+// ไม่ throttle เพราะไม่ได้ยิงเว็บต้นทาง (โค้ดแหล่งอื่น nswpedia/romsfun ใช้ชุดนี้ร่วมกัน)
+const cacheable = (text, type) => new Response(text, {
+  headers: {
+    "Content-Type": type,
+    "Cache-Control": "public, max-age=" + CACHE_TTL,   // ให้ cache หมดอายุตาม TTL เดียวกัน
+  },
+});
+
+export async function cachedText(url) {
+  // คืนข้อความถ้ามีใน cache datacenter / undefined ถ้าไม่มี (ต้องยิง upstream)
+  try {
+    const hit = await caches.default.match(url);
+    if (hit) return await hit.text();
+  } catch { /* runtime ไม่มี Cache API → ถือว่า miss ธรรมดา */ }
+  return undefined;
+}
+
+export async function cachedJson(url) {
+  try {
+    const hit = await caches.default.match(url);
+    if (hit) return await hit.json();
+  } catch { /* ไม่ใช่ JSON หรือไม่มี Cache API → miss */ }
+  return undefined;
+}
+
+export async function cachePutText(url, text, type = "text/html; charset=utf-8") {
+  try { await caches.default.put(url, cacheable(text, type)); }
+  catch { /* ใส่ cache ไม่ได้ในบาง runtime → ยังมี Map ระดับ isolate ค้ำอยู่ */ }
+}
+
+export async function cachePutJson(url, obj) {
+  try { await caches.default.put(url, cacheable(JSON.stringify(obj), "application/json")); }
+  catch { /* ข้ามเหมือนกัน */ }
+}
+
+// อ่านแบบรวมศูนย์สำหรับหน้า HTML: cache ก่อน → ไม่เจอค่อย throttle + ยิงของจริง
+// (httpGetText เขียนกลับเข้า cache ให้เองทุกครั้งที่ยิงของจริง)
+async function getText(url) {
+  const cached = await cachedText(url);
+  if (cached !== undefined) return cached;
+  await throttle();
+  return httpGetText(url);
+}
+
 // ---------------------------------------------------------------- HTTP พื้นฐาน
 export async function httpGetText(url) {
   const resp = await fetch(url, {
@@ -90,7 +139,9 @@ export async function httpGetText(url) {
     redirect: "follow",
   });
   if (!resp.ok) throw new UpstreamHTTPError(resp.status, url);
-  return resp.text();
+  const text = await resp.text();
+  await cachePutText(url, text);   // เก็บต้นฉบับไว้ข้าม isolate — ครั้งหน้าไม่ต้องยิงซ้ำ
+  return text;
 }
 
 // ---------------------------------------------------------------- unescape HTML
@@ -201,8 +252,7 @@ export function parseListingPage(url, html) {
 export async function fetchPage(url) {
   const hit = cacheGet(["page", url]);
   if (hit !== undefined) return hit;
-  await throttle();
-  const html = await httpGetText(url);
+  const html = await getText(url);
   const data = RE_MEDIA_ID.test(html)
     ? parseGamePage(url, html)
     : parseListingPage(url, html);
@@ -214,8 +264,7 @@ export async function fetchConsoles() {
   // รายชื่อหมวดเครื่องเกมทั้งหมดจากหน้า /roms/
   const hit = cacheGet(["consoles"]);
   if (hit !== undefined) return hit;
-  await throttle();
-  const html = await httpGetText(BASE + "/roms/");
+  const html = await getText(BASE + "/roms/");
   const out = [];
   const seen = new Set();
   for (const m of html.matchAll(RE_CONSOLE_CARD)) {
@@ -239,9 +288,8 @@ export async function fetchSearch(q) {
   // ค้นหาเกมทั้งเว็บ (หน้า /search/?q=... ของเว็บต้นทาง)
   const hit = cacheGet(["search", q.toLowerCase()]);
   if (hit !== undefined) return hit;
-  await throttle();
   const url = BASE + "/search/?q=" + encodeURIComponent(q);
-  const html = await httpGetText(url);
+  const html = await getText(url);
   const data = {
     mode: "listing", url: relUrl(url), games: parseGameCards(html),
     page: 1, pages: [], prev: null, next: null,
@@ -254,6 +302,11 @@ export async function getDownloadLink(pageUrl, mediaId) {
   // POST {page}/?download แล้วคืน dict สรุปลิงก์ + ข้อมูลไฟล์
   const hit = cacheGet(["link", pageUrl, String(mediaId)]);
   if (hit !== undefined) return hit;
+  // cache ข้าม isolate — เกมที่เคยขอลิงก์แล้ว (เปิดซ้ำ/คนอื่นเคยกด) ตอบได้ทันทีโดยไม่ POST ซ้ำ
+  // key เป็น "ที่อยู่สมมุติ" ใช้เป็นกุญแจ cache อย่างเดียว ไม่มีใครเรียกจริง
+  const l2Key = pageUrl + (pageUrl.includes("?") ? "&" : "?") + "__link=" + mediaId;
+  const prev = await cachedJson(l2Key);
+  if (prev) return prev;
   await throttle();
   const resp = await fetch(pageUrl + "?download", {
     method: "POST",
@@ -290,6 +343,7 @@ export async function getDownloadLink(pageUrl, mediaId) {
     throw new Error("เว็บไม่ส่ง downloadUrl กลับมา (อาจถูกจำกัดหรือปรับระบบ)");
   }
   cacheSet(["link", pageUrl, String(mediaId)], out);
+  cachePutJson(l2Key, out);   // เขียน cache ข้าม isolate ด้วย
   return out;
 }
 

@@ -12,7 +12,7 @@
 // โมเดลการโหลด: resolve แล้ว "ส่งมอบลิงก์ 1fichier ตรง" — ไม่พร็อกซีผ่าน API ของเรา
 // (ไฟล์ 1-20GB และ 1fichier ต้องผ่านหน้ารอ/เซสชันของมันเอง — /api/download จะปฏิเสธ source นี้)
 
-import { httpGetText, htmlUnescape, UpstreamHTTPError } from "../core.js";
+import { httpGetText, cachedText, htmlUnescape, UpstreamHTTPError } from "../core.js";
 
 export let NP_BASE = "https://nswpedia.com";
 export function setNswBase(url) { NP_BASE = String(url).replace(/\/+$/, ""); }   // [test-only]
@@ -32,7 +32,13 @@ async function throttle() {
   if (w > 0) await new Promise((r) => setTimeout(r, w));
   _lastHit = Date.now();
 }
-async function getText(url) { await throttle(); return httpGetText(url); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function getText(url) {
+  const cached = await cachedText(url);   // เจอใน cache datacenter → ใช้เลย ไม่ throttle
+  if (cached !== undefined) return cached;
+  await throttle();
+  return httpGetText(url);   // ข้างในเขียนกลับเข้า cache ให้เอง
+}
 
 // genre ที่พบจากการสำรวจจริง (เว็บไม่เปิดรายการ genre ผ่านลิงก์บนหน้า listing — เก็บเป็น constants)
 const GENRES = ["action", "adventure", "arcade", "indie", "puzzle", "racing", "rpg", "visual-novel"];
@@ -227,16 +233,18 @@ async function buildDownloadPage(dlUrl, gameUrl) {
   // ใช้ตาราง 1Fichier เป็นหลัก — ถ้าเกมนั้นไม่มี ค่อยลองตารางลิสต์ปกติ
   const chosen = rows.filter((r) => r.mode === "download_list_aff");
   if (!chosen.length) for (const r of rows) if (r.mode === "download_list") chosen.push(r);
-  const files = [];
-  for (const r of chosen.slice(0, 12)) {
+  // เดิม resolveDirect ทีละไฟล์ 12 ไฟล์เรียงกัน = กว่า resolve จะจบหลายวินาที
+  // ใหม่: ยิงพร้อมกันแบบสลับจังหวะ 150ms/ไฟล์ — เร็วขึ้นหลายเท่า และไม่กระแทกเว็บต้นทางถึงกัน
+  const files = await Promise.all(chosen.slice(0, 12).map(async (r, i) => {
+    if (i) await sleep(i * 150);
     const direct = await resolveDirect(r.path);
-    files.push({
+    return {
       name: r.name, size: r.size, type: r.type,
       host: direct ? "1fichier" : "nswpedia",
       url: direct || NP_BASE + r.path,
       direct: Boolean(direct),
-    });
-  }
+    };
+  }));
   const tM = RE_OG_TITLE.exec(html) || RE_H1.exec(html);
   const iM = RE_OG_IMAGE.exec(html);
   let dlTitle = tM ? htmlUnescape(tM[1]).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "";

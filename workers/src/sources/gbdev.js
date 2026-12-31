@@ -20,7 +20,7 @@
 // โมเดลการโหลด: ไฟล์เป็นโฮมบริวเผยแพร่ฟรีบน raw.githubusercontent.com — โหลดตรงได้เลย
 // หรือผ่าน /api/download?source=gbdev (สตรีม + Range, ไม่ต้องแนบ Referer)
 
-import { UpstreamHTTPError } from "../core.js";
+import { UpstreamHTTPError, kvGetJson } from "../core.js";
 
 export let HH_BASE = "https://hh3.gbdev.io/api";
 export function setHhBase(url) { HH_BASE = String(url).replace(/\/+$/, ""); }   // [test-only]
@@ -130,9 +130,26 @@ function toPages(pageCurrent, pageTotal) {
 }
 
 // ---------------------------------------------------------------- catalog / listing / search
+// key ของแคช KV — warm.js ใช้เรียบ key จาก args ชุดเดียวกับตอนอ่าน จึงตรงกันเสมอ
+export const kvKeyConsoles = () => "hh:catalog";
+export const kvKeyGames = ({ console = "all", page = 1, q = "" } = {}) => {
+  const p = PLATFORMS.find((x) => x.slug === String(console || "all").toLowerCase());
+  const pg = Math.max(1, Math.min(parseInt(page, 10) || 1, 500));
+  const query = String(q || "").trim().slice(0, 80);
+  return "hh:games:" + "/search?page=" + pg
+    + (p ? `&platform=${p.platform}` : "")
+    + (query ? `&q=${encodeURIComponent(query)}` : "");
+};
+export const kvKeySearch = (q) => {
+  const query = String(q || "").trim().slice(0, 80);
+  return "hh:search:" + "/search?page=1&q=" + encodeURIComponent(query);
+};
+
 export async function fetchGenres() {
   const hit = cacheGet(["genres"]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyConsoles());   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["genres"], warm); return warm; }
   const targets = [{ slug: "all", name: "ทั้งหมด (Homebrew Hub)", platform: "" }, ...PLATFORMS];
   const resps = await Promise.all(targets.map((t) =>
     apiGet("/search?page=1" + (t.platform ? `&platform=${t.platform}` : ""))));
@@ -160,6 +177,8 @@ export async function fetchGames({ console = "all", page = 1, q = "" } = {}) {
     + (query ? `&q=${encodeURIComponent(query)}` : "");
   const hit = cacheGet(["games", path]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyGames({ console, page, q }));   // แคชระดับโลก (อุ่นโดย Cron)
+  if (warm !== undefined) { cacheSet(["games", path], warm); return warm; }
   const d = await apiGet(path);
   const data = {
     mode: "listing", source: "gbdev", url: HH_BASE + path,
@@ -178,6 +197,8 @@ export async function fetchSearch(q) {
   const key = ["search", query.toLowerCase()];
   const hit = cacheGet(key);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeySearch(q));   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(key, warm); return warm; }
   const d = await apiGet(path);
   const data = {
     mode: "listing", source: "gbdev", url: HH_BASE + path,
@@ -202,7 +223,7 @@ export function slugFromInput(v) {
       const m = /(?:^|\/)entry\/([^/]+?)(?:\.json)?$/.exec(path);
       if (m) return m[1];
     }
-    // github.com/<owner>/<repo>/(tree|blob)/<branch>/entries/<slug>[/...] หรือ raw .../entries/<slug>/<file>
+    // github.com/<owner>/<repo>/(tree|blob)/<branch>/entries/<slug>[//...] หรือ raw .../entries/<slug>/<file>
     const g = /(?:^|\/)entries\/([^/]+?)(?:\/|$)/.exec(path);
     if (g && (u.hostname === "github.com" || u.hostname.endsWith("githubusercontent.com"))) return g[1];
   } catch { /* URL พัง → โยน error ด้านล่าง */ }
@@ -223,6 +244,8 @@ export async function fetchPage(url) {
   const slug = slugFromInput(url);
   const hit = cacheGet(["page", slug]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson("hh:page:" + slug);   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["page", slug], warm); return warm; }
   const m = await getManifest(slug);
   const data = {
     mode: "game", source: "gbdev", url,

@@ -12,7 +12,7 @@
 // โมเดลการโหลด: resolve แล้ว "ส่งมอบลิงก์ 1fichier ตรง" — ไม่พร็อกซีผ่าน API ของเรา
 // (ไฟล์ 1-20GB และ 1fichier ต้องผ่านหน้ารอ/เซสชันของมันเอง — /api/download จะปฏิเสธ source นี้)
 
-import { httpGetText, cachedText, htmlUnescape, UpstreamHTTPError } from "../core.js";
+import { httpGetText, cachedText, kvGetJson, htmlUnescape, UpstreamHTTPError } from "../core.js";
 
 export let NP_BASE = "https://nswpedia.com";
 export function setNswBase(url) { NP_BASE = String(url).replace(/\/+$/, ""); }   // [test-only]
@@ -128,6 +128,12 @@ function parsePagination(url, html) {
 }
 
 // ---------------------------------------------------------------- fetchers
+// key ของแคช KV — warm.js ใช้เรียบ key จาก args ชุดเดียวกับตอนอ่าน จึงตรงกันเสมอ
+export const kvKeyGames = ({ genre = "", page = 1 } = {}) =>
+  "nsw:games:" + `/nintendo-switch-roms${genre ? "/" + genre : ""}${page > 1 ? "/page/" + page : ""}`;
+export const kvKeySearch = (q) => "nsw:search:" + String(q || "").toLowerCase();
+export const kvKeyPage = (url) => "nsw:page:" + new URL(url).pathname.replace(/\/+$/, "");
+
 export async function fetchGenres() {
   const hit = cacheGet(["genres"]);
   if (hit !== undefined) return hit;
@@ -157,6 +163,8 @@ export async function fetchGames({ genre = "", page = 1 } = {}) {
   const path = `/nintendo-switch-roms${genre ? "/" + genre : ""}${page > 1 ? "/page/" + page : ""}`;
   const hit = cacheGet(["games", path]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyGames({ genre, page }));   // แคชระดับโลก (อุ่นโดย Cron)
+  if (warm !== undefined) { cacheSet(["games", path], warm); return warm; }
   const url = NP_BASE + path;
   const html = await getText(url);   // 404 ของหมวดไม่มีจริง → UpstreamHTTPError (router จัดการ)
   const data = {
@@ -172,6 +180,8 @@ export async function fetchSearch(q) {
   const key = ["search", q.toLowerCase()];
   const hit = cacheGet(key);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeySearch(q));   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(key, warm); return warm; }
   const url = NP_BASE + "/?s=" + encodeURIComponent(q);
   const html = await getText(url);
   const data = {
@@ -189,6 +199,8 @@ export async function fetchPage(url) {
   const hit = cacheGet(["page", url]);
   if (hit !== undefined) return hit;
   const path = new URL(url).pathname.replace(/\/+$/, "");
+  const warm = await kvGetJson(kvKeyPage(url));   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["page", url], warm); return warm; }
   if (/^\/download\/[a-z0-9-]+-\d+$/.test(path)) {
     const data = await buildDownloadPage(NP_BASE + path, "");
     cacheSet(["page", url], data);

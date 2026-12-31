@@ -16,7 +16,7 @@
 // โมเดลการโหลด: resolve คืนลิงก์ CDN ตรงต่อไฟล์ — โฮสต์ไม่บังคับ Referer และรองรับ Range (206)
 // จึงโหลดเองได้ หรือผ่าน /api/download?source=romsfun (สตรีมต่อเนื่อง) ก็ได้
 
-import { httpGetText, cachedText, htmlUnescape, UpstreamHTTPError } from "../core.js";
+import { httpGetText, cachedText, kvGetJson, htmlUnescape, UpstreamHTTPError } from "../core.js";
 
 export let RF_BASE = "https://romsfun.com";
 export function setRfBase(url) { RF_BASE = String(url).replace(/\/+$/, ""); }   // [test-only]
@@ -169,9 +169,18 @@ function parsePagination(url, html) {
 }
 
 // ---------------------------------------------------------------- catalog / listing / search
+// key ของแคช KV — warm.js ใช้เรียบ key จาก args ชุดเดียวกับตอนอ่าน จึงตรงกันเสมอ
+export const kvKeyConsoles = () => "rf:catalog";
+export const kvKeyGames = ({ console = "", page = 1 } = {}) =>
+  "rf:games:" + `/roms/${console}/${page > 1 ? `page/${page}/` : ""}`;
+export const kvKeySearch = (q) => "rf:search:" + String(q || "").toLowerCase();
+export const kvKeyPage = (url) => "rf:page:" + new URL(url).pathname.replace(/\/+$/, "");
+
 export async function fetchGenres() {
   const hit = cacheGet(["genres"]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyConsoles());   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["genres"], warm); return warm; }
   const html = await getText(RF_BASE + "/roms/");
   const consoles = [];
   const seen = new Set();
@@ -203,6 +212,8 @@ export async function fetchGames({ console = "", page = 1 } = {}) {
   const path = `/roms/${console}/${page > 1 ? `page/${page}/` : ""}`;
   const hit = cacheGet(["games", path]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyGames({ console, page }));   // แคชระดับโลก (อุ่นโดย Cron)
+  if (warm !== undefined) { cacheSet(["games", path], warm); return warm; }
   const url = RF_BASE + path;
   const html = await getText(url);
   const data = {
@@ -218,6 +229,8 @@ export async function fetchSearch(q) {
   const key = ["search", q.toLowerCase()];
   const hit = cacheGet(key);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeySearch(q));   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(key, warm); return warm; }
   const url = RF_BASE + "/?s=" + encodeURIComponent(q);
   const html = await getText(url);
   const tm = RE_TOTAL_RESULTS.exec(html);
@@ -237,6 +250,8 @@ export async function fetchPage(url) {
   if (!isRomsfunUrl(url)) throw new Error("รองรับเฉพาะ URL ของ romsfun.com");
   const hit = cacheGet(["page", url]);
   if (hit !== undefined) return hit;
+  const warm = await kvGetJson(kvKeyPage(url));   // แคชระดับโลก — เจอ = ตอบทันที
+  if (warm !== undefined) { cacheSet(["page", url], warm); return warm; }
   const html = await getText(url);
   const dlM = RE_DL_LINK.exec(html);
   const tM = RE_OG_TITLE.exec(html);

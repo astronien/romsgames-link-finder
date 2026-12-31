@@ -1,21 +1,29 @@
 // warm.js — อุ่นแคชล่วงหน้าตามตารางเวลา (Cron Trigger ใน wrangler.toml [triggers])
 //
-// เป้าหมาย: ผู้ใช้ API เปิดมาเจอรายการเกมทันที โดยไม่ต้องเป็น "คนแรกที่รอ"
-// กลไก: ทุกชั่วโมง Worker เรียก warmAll() เอง → ดึงหน้า catalog + หน้าลิสต์หน้า 1 ของหมวดที่เลือกไว้
-// จากทุกแหล่งที่ deployment เปิด แล้วเขียนผลลัพธ์ (JSON ที่แกะแล้ว) ลง KV (binding CONFIG_KV)
-// ภายใต้ key ขึ้นต้น "warm:" — KV เห็นทั่วโลกทุก colo request จริงที่พลาดแคช isolate/Cache API
-// จึงอ่านจาก KV ได้ในราว 10-50ms โดยไม่ต้องยิงเว็บต้นทางและไม่โดนหน่วง 300ms ต่อคำขอ
+// เป้าหมาย: ผู้เรียก API เปิดมาเจอรายการเกม "ทุกหมวด" ทันที โดยไม่ต้องเป็น "คนแรกที่รอ"
+// ยิงดึงหน้าลิสต์จากเว็บต้นทางล่วงหน้า แล้วเขียนผล (JSON ที่แกะแล้ว) ลง KV (binding CONFIG_KV)
+// ภายใต้ key ขึ้นต้น "warm:" — KV เห็นทั่วโลกทุก datacenter request จริงที่พลาดแคช isolate
+// จึงอ่านจาก KV ได้ในราว 10-50ms โดยไม่ต้องยิงเว็บต้นทางและไม่โดนหน่วงสุภาพ 300ms ต่อคำขอ
 //
-// ปริมาณเขียนถูกคุมชัด ๆ: ราว 10-15 key/ชั่วโมง (catalog × 3 + หน้าลิสต์ตาม WARM_CONSOLES)
-// รายชื่อหมวดที่อุ่น = var WARM_CONSOLES รูปแบบ "แหล่ง:slug" คั่นด้วย "," เช่น
-//   WARM_CONSOLES = "romsgames:gameboy-advance,romsfun:gba,nswpedia:action"
-// แหล่งที่ไม่มีในรายการ = อุ่นแค่ catalog อย่างเดียว · แหล่งที่ปิดใน deployment นี้ข้ามทั้งหมด
+// โควตาฟรีของ Cloudflare เป็นข้อจำกัดจริงที่ต้องออกแบบให้พอดี:
+//   • KV เขียนได้ 1,000 ครั้ง/วัน ต่อ "บัญชี" (นับรวมทั้ง 2 Worker + ลิงก์ดาวน์โหลด dlstore + หลังบ้าน)
+//     งบของระบบอุ่น: ตัวหลัก ~672 เขียน/วัน + ตัวแจก ~72 → เหลือสำรองให้ dlstore/หลังบ้าน ~250/วัน
+//   • subrequest 50 ครั้ง/invocation (นับทุกอย่าง: fetch + KV + Cache API)
+//     หน้า HTML ใช้ ~4 ต่อหน้า (cache match + fetch + cache put + เขียน KV) · JSON ของ gbdev ใช้ 2
+//     จึงจำกัดหน้า/รอบด้วย WARM_PER_RUN (ค่าเริ่ม 11 → 11×4 + อ่าน catalog 3 = 47 < 50)
+//   • CPU 10ms/invocation (รอบแรกของ isolate แจกค่า warm-up ~30ms ครั้งเดียว หน้าถัด ๆ ไป ~1-2ms/หน้า)
+//   • wall clock ของ Cron ยาว 15 นาที — ทำงานทีละรายการแบบสุภาพไม่มีทางหมดเวลา
 //
-// ทำงานทีละรายการ (fetch แต่ละแหล่งหน่วงตามจังหวะสุภาพของตัวเองอยู่แล้ว) — พลาดรายการไหน
-// ข้ามรายการนั้นรอบหน้าลองใหม่ แคชชั้นเดิม (Map isolate + Cache API) ยังค้ำผู้เรียกเสมอ
+// 3 tier จัดตาม cron ที่ยิงเข้ามา (dispatch จาก controller.cron):
+//   hot   — ทุกชั่วโมง (นาที 13): catalog ทุกแหล่ง + หน้า 1 ของหมวดใน WARM_CONSOLES (สด ≤1 ชม.)
+//   sweep — ทุกชั่วโมง (นาที 37 และ 49): หมุนอุ่นหน้า 1 ของ "ทุกหมวดทุกแหล่ง" ที่เหลือ ทีละ WARM_PER_RUN
+//           หน้า แบ่งเป็น shard ตามชั่วโมง UTC — ครบวนทุกหน้าภายใน ~9 ชม. ไม่ต้องเก็บสถานะใด ๆ
+//   แหล่งที่ปิดใน deployment นี้ข้ามทั้งหมด · รายการไหนพลาดข้ามไปก่อน รอบถัดไป (อีก ~9 ชม.) ลองใหม่
+//   แคชชั้นเดิม (Map isolate + Cache API) ยังค้ำผู้เรียกเสมอ และ KV TTL ยาว 12 ชม. > รอบหมุน 9 ชม.
+//   ข้อมูลที่อุ่นไว้จึงไม่มีวันหมดอายุก่อนจะถูกเขียนทับด้วยข้อมูลใหม่ (ถ้า Cron ทำงานปกติ)
 
 import {
-  setKvStore, kvPutJson, fetchConsoles, fetchPage,
+  setKvStore, kvGetJson, kvPutJson, fetchConsoles, fetchPage,
   kvKeyConsoles, kvKeyPage, BASE,
 } from "./core.js";
 import { enabledSources } from "./shared.js";
@@ -23,9 +31,32 @@ import * as nsw from "./sources/nswpedia.js";
 import * as rf from "./sources/romsfun.js";
 import * as hh from "./sources/gbdev.js";
 
-const DEFAULT_WARM =
-  "romsgames:gameboy-advance,nswpedia:all,gbdev:all,gbdev:gb,gbdev:gbc,gbdev:gba,gbdev:nes";
-const MAX_LISTINGS = 20;   // เพดานกันยิงหน้าเยอะเกินต่อรอบ (โควตา subrequest ต่อ invocation)
+const DEFAULT_WARM = "romsgames:gameboy-advance,nswpedia:all,gbdev:all";
+const MAX_LISTINGS = 20;          // เพดานหมวดยอดนิยม (hot) กันยิงหน้าเยอะเกินต่อรอบ
+const DEFAULT_PER_RUN = 11;       // หน้าสูงสุดต่อรอบ sweep — คำนวณจากเพดาน subrequest 50 (ดูหัวไฟล์)
+const DEFAULT_SLOTS = 2;          // จำนวน cron สล็อตของ sweep (นาที 37 และ 49)
+
+// cron → tier ที่ต้องทำ (ค่าเริ่มตรงกับ wrangler.toml ทั้ง 2 ตัว · ถ้าเปลี่ยนเวลา cron ให้เซ็ต
+// var WARM_TIERS ทับ เช่น "13 * * * *=hot,37 * * * *=sweep:0,49 * * * *=sweep:1")
+const TIER_BY_CRON = {
+  "13 * * * *": "hot",
+  "37 * * * *": "sweep:0",
+  "49 * * * *": "sweep:1",
+  "23 */2 * * *": "hot",     // ตัวแจกสาธารณะ (ทุก 2 ชม.)
+  "13 */2 * * *": "hot",     // ทางเลือก: ตัวหลักทุก 2 ชม.
+};
+
+function resolveTier(cron, env) {
+  const c = String(cron || "").trim();
+  if (TIER_BY_CRON[c]) return TIER_BY_CRON[c];
+  const raw = String((env && env.WARM_TIERS) || "");
+  for (const pair of raw.split(",")) {
+    const i = pair.indexOf("=");
+    if (i < 1) continue;
+    if (pair.slice(0, i).trim() === c) return pair.slice(i + 1).trim() || "hot";
+  }
+  return "hot";   // cron ไม่รู้จัก → ทำ hot (เขียนน้อยและสำคัญที่สุด ปลอดภัยสุด)
+}
 
 function parseWarmConsoles(env) {
   const out = {};
@@ -42,6 +73,7 @@ function parseWarmConsoles(env) {
 }
 
 // ดึงหน้าลิสต์หน้า 1 ของหมวดหนึ่ง แล้วคืน [key ของ KV, ข้อมูลที่แกะแล้ว]
+// ใช้ร่วมกันทั้ง hot และ sweep — key เรียบจาก args ชุดเดียวกับตอนอ่านจึงตรงกันเป๊ะทุกแหล่ง
 async function warmListing(src, slug) {
   if (src === "nswpedia") {
     const args = { genre: slug === "all" ? "" : slug, page: 1 };
@@ -64,41 +96,113 @@ async function warmListing(src, slug) {
   return [kvKeyPage(url), d];
 }
 
-export async function warmAll(env) {
+// catalog ของแหล่งหนึ่งสำหรับ "เลือกหมวด" ของ sweep — อ่านจาก KV (ที่ hot เขียนไว้ก่อนแล้วทุกชั่วโมง)
+// ถ้ายังไม่มีใน KV (รอบแรกหลัง deploy) ค่อยดึงหน้าจริง แต่ "ไม่เขียน KV" — การเขียน catalog เป็นหน้าที่
+// ของ hot เท่านั้น เพื่อให้นับจำนวนเขียนต่อวันได้แม่น
+async function sweepCatalog(src) {
+  if (src === "nswpedia") return nsw.fetchGenres();          // ค่าคงที่ในโค้ด — ไม่ยิงเว็บ ไม่ใช้ KV
+  const key = src === "romsfun" ? rf.kvKeyConsoles()
+    : src === "gbdev" ? hh.kvKeyConsoles()
+    : kvKeyConsoles();
+  const warm = await kvGetJson(key);
+  if (warm && Array.isArray(warm.consoles)) return warm;
+  if (src === "romsfun") return rf.fetchGenres();
+  if (src === "gbdev") return hh.fetchGenres();
+  return fetchConsoles();
+}
+
+// ลิสต์หมวด "ทุกหมวดทุกแหล่งที่เปิด" สำหรับ sweep — เรียงตามแหล่ง (rg → rf → nsw → hh) คงที่เสมอ
+// ตัดหมวดที่อยู่ใน WARM_CONSOLES (hot จัดการเองทุกชั่วโมง) ออก ไม่ให้เขียนซ้ำเปลืองโควตา
+async function buildSweepItems(kv, enabled, wants) {
+  const items = [];
+  for (const src of ["romsgames", "romsfun", "nswpedia", "gbdev"]) {
+    if (!enabled.includes(src)) continue;
+    const skip = new Set(wants[src] || []);
+    let consoles = [];
+    try {
+      setKvStore(kv);                       // เปิด KV เพื่ออ่าน catalog ที่ hot เขียนไว้ (1 subrequest)
+      const cat = await sweepCatalog(src);
+      consoles = (cat && cat.consoles) || [];
+    } catch { /* catalog แหล่งเดียวพลาด → ข้ามแหล่งนั้นรอบหน้า */ }
+    for (const c of consoles) {
+      const slug = String((c && c.slug) || "");
+      if (!slug || skip.has(slug)) continue;
+      items.push({ src, slug });
+    }
+  }
+  return items;
+}
+
+// ตัดส่วนที่รอบนี้ (slot นี้) ต้องอุ่น — shard จากชั่วโมง UTC ปัจจุบัน หมุนวนครบทุก shards ชั่วโมง
+// เช่น 180 หมวด, perRun 11, slots 2 → 22 หน้า/ชม. → 9 shards → ครบวน 9 ชม. พอดี ทุกหน้าโดนรอบเดียว
+export function sweepSlice(items, { slot, slots, perRun, now }) {
+  const perRound = perRun * slots;
+  const shards = Math.max(1, Math.ceil(items.length / perRound));
+  const shard = Math.floor(now / 3600_000) % shards;
+  const start = shard * perRound + slot * perRun;
+  return { slice: items.slice(start, start + perRun), shards, shard, perRound };
+}
+
+export async function warmAll(env, opts = {}) {
   setKvStore(env && env.CONFIG_KV);
   if (!env || !env.CONFIG_KV) {
     setKvStore(null);
     return { warmed: 0, skipped: "ไม่มี KV binding (CONFIG_KV) — อุ่นแคชไม่ได้" };
   }
+  const kv = env.CONFIG_KV;
   const enabled = enabledSources(env);
-  const wants = parseWarmConsoles(env);
-  const jobs = [];
-  // 1) catalog ของทุกแหล่งที่เปิด (nswpedia รายการหมวดเป็นค่าคงที่ในโค้ด ไม่ยิงเว็บ → ไม่ต้องอุ่น)
-  if (enabled.includes("romsgames")) {
-    jobs.push(() => fetchConsoles().then((d) => [kvKeyConsoles(), d]));
-  }
-  if (enabled.includes("romsfun")) {
-    jobs.push(() => rf.fetchGenres().then((d) => [rf.kvKeyConsoles(), d]));
-  }
-  if (enabled.includes("gbdev")) {
-    jobs.push(() => hh.fetchGenres().then((d) => [hh.kvKeyConsoles(), d]));
-  }
-  // 2) หน้าลิสต์หน้า 1 ของหมวดที่เลือกไว้ใน WARM_CONSOLES (ทำทีละอัน ไม่ยิงพร้อมกัน)
-  let n = 0;
-  for (const src of ["romsgames", "nswpedia", "romsfun", "gbdev"]) {
-    if (!enabled.includes(src)) continue;
-    for (const slug of (wants[src] || []).slice(0, MAX_LISTINGS - n)) {
-      n++;
-      jobs.push(() => warmListing(src, slug));
+  const tier = resolveTier(opts.cron, env);
+  const perRun = Math.max(1, Math.min(parseInt(env.WARM_PER_RUN, 10) || DEFAULT_PER_RUN, 24));
+  const slots = Math.max(1, parseInt(env.WARM_SLOTS, 10) || DEFAULT_SLOTS);
+
+  let jobs = [];   // array ของ () => [key, data] — ทำทีละรายการ ไม่ยิงพร้อมกัน
+  const meta = { tier };
+
+  if (tier.startsWith("sweep")) {
+    if (String(env.WARM_SWEEP) === "0") {
+      setKvStore(null);
+      return { tier, warmed: 0, skipped: "WARM_SWEEP=0 — ปิด sweep" };
     }
+    let slot = parseInt(tier.split(":")[1], 10) || 0;
+    if (!(slot >= 0 && slot < slots)) slot = 0;
+    const wants = parseWarmConsoles(env);
+    const items = await buildSweepItems(kv, enabled, wants);
+    const now = Number(opts.now) || Date.now();
+    const { slice, shards, shard } = sweepSlice(items, { slot, slots, perRun, now });
+    Object.assign(meta, { slot, shard, shards, items: items.length, run: slice.length });
+    jobs = slice.map((it) => () => warmListing(it.src, it.slug));
+  } else {
+    // hot — catalog ของทุกแหล่งที่เปิด (nswpedia รายการหมวดเป็นค่าคงที่ในโค้ด ไม่ยิงเว็บ → ไม่ต้องอุ่น)
+    if (enabled.includes("romsgames")) {
+      jobs.push(() => fetchConsoles().then((d) => [kvKeyConsoles(), d]));
+    }
+    if (enabled.includes("romsfun")) {
+      jobs.push(() => rf.fetchGenres().then((d) => [rf.kvKeyConsoles(), d]));
+    }
+    if (enabled.includes("gbdev")) {
+      jobs.push(() => hh.fetchGenres().then((d) => [hh.kvKeyConsoles(), d]));
+    }
+    // + หน้าลิสต์หน้า 1 ของหมวดยอดนิยมตาม WARM_CONSOLES
+    const wants = parseWarmConsoles(env);
+    let n = 0;
+    for (const src of ["romsgames", "nswpedia", "romsfun", "gbdev"]) {
+      if (!enabled.includes(src)) continue;
+      for (const slug of (wants[src] || []).slice(0, MAX_LISTINGS - n)) {
+        n++;
+        jobs.push(() => warmListing(src, slug));
+      }
+    }
+    meta.run = jobs.length;
   }
+
   let ok = 0;
   for (const run of jobs) {
     try {
-      const [key, data] = await run();
-      if (key && data) { await kvPutJson(key, data); ok++; }
+      setKvStore(null);                    // ยิง fetch โดยไม่อ่าน KV — ประหยัด 1 subrequest/หน้า
+      const [key, data] = await run();     //  (ผลจะถูกเขียนทับทันที การอ่านก่อนหน้าไม่มีประโยชน์)
+      if (key && data) { setKvStore(kv); await kvPutJson(key, data); ok++; }
     } catch { /* รายการเดียวพลาด → ข้าม รอบหน้าลองใหม่ */ }
   }
   setKvStore(null);   // ปิดการอ่าน KV — isolate นี้ถูกใช้ต่อเป็น request ปกติได้เหมือนเดิม
-  return { warmed: ok };
+  return { warmed: ok, ...meta };
 }

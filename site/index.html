@@ -297,11 +297,19 @@ async function initSources(){
 
 /* ---------- หมวดเครื่องเกม ---------- */
 let consoles=[];
+// จำรายชื่อหมวดไว้ในเครื่อง 6 ชม. (ต่อแหล่ง) — เปิดหน้ามาโชว์ทันที ไม่ต้องรอ /api/catalog
+const CAT_TTL=6*3600e3;
+const catKey=()=>'romcat_'+SRC;
+function catLoad(){try{const j=JSON.parse(localStorage.getItem(catKey())||'null');
+ if(j&&Date.now()-j.t<CAT_TTL&&Array.isArray(j.c)&&j.c.length){consoles=j.c;return true;}}catch(e){}return false;}
+function catSave(){try{localStorage.setItem(catKey(),JSON.stringify({t:Date.now(),c:consoles.slice(0,300)}));}catch(e){}}
 async function loadCatalog(){
  if(consoles.length){renderChips();return;}
+ if(catLoad()){renderChips();return;}   // มีในเครื่องแล้ว → แสดงเลย ไม่ยิง API
  setStatus('กำลังโหลดหมวดเครื่องเกม...');
  try{
   const d=await jget('/api/catalog'+srcQ('?'));consoles=d.consoles||[];
+  catSave();
   renderChips();setStatus(consoles.length?'':'ยังไม่พบหมวดเครื่อง (เว็บต้นทางอาจเปลี่ยนโครงสร้าง)',!consoles.length);
  }catch(e){setStatus('โหลดหมวดไม่สำเร็จ: '+e.message,true);}
 }
@@ -329,6 +337,17 @@ function openConsole(slug,name){
 }
 
 /* ---------- กริดเกม ---------- */
+// โหลดหน้าถัดไปเงียบ ๆ ระหว่างดูหน้าปัจจุบัน — กด "ถัดไป" แล้วขึ้นทันที ไม่ต้องรอยิง API ใหม่
+// (เก็บได้สูงสุด 5 หน้า กันกินหน่วยความจำเปล่า; โหลดพลาดก็ทิ้งแล้วยิงปกติเหมือนเดิม)
+const pre=new Map();
+const preKey=p=>curMode+'|'+SRC+'|'+(curSlug||curTitle)+'|'+p;
+function preFetch(p){
+ const k=preKey(p);
+ if(pre.has(k)||!curSlug)return;
+ if(pre.size>5)pre.delete(pre.keys().next().value);
+ pre.set(k,jget(`/api/games?console=${encodeURIComponent(curSlug)}&page=${p}`+srcQ('&'))
+  .catch(()=>{pre.delete(k);return null;}));
+}
 async function loadGames(){
  const grid=$('grid');grid.innerHTML='';
  $('pager').innerHTML='';busy=true;
@@ -340,12 +359,15 @@ async function loadGames(){
    $('cTitle').textContent=`ผลค้นหา: "${curTitle}" (${d.games.length} เกม)`;
   }else{
    setStatus('กำลังโหลดรายชื่อเกม...');
-   d=await jget(`/api/games?console=${encodeURIComponent(curSlug)}&page=${curPage}`+srcQ('&'));
+   const k=preKey(curPage),p0=pre.get(k);pre.delete(k);
+   d=p0?await p0:null;   // มีหน้าที่โหลดไว้แล้ว → ใช้เลย (ไม่มี/ล้มเหลว → ยิงปกติ)
+   if(!d||d.page==null)d=await jget(`/api/games?console=${encodeURIComponent(curSlug)}&page=${curPage}`+srcQ('&'));
    $('cTitle').textContent=`${curTitle} — หน้า ${d.page}`;
   }
   renderGrid(d.games||[]);
   renderPager(d);
   setStatus((d.games&&d.games.length)?'':'ไม่พบเกม — ลองหน้าอื่นหรือคำค้นอื่น');
+  if(curMode==='console'&&d.next)preFetch(d.next);   // แสดงหน้านี้จบ → อุ่นหน้าถัดไปทันที
  }catch(e){setStatus('ผิดพลาด: '+e.message,true);}
  busy=false;
 }

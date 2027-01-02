@@ -194,7 +194,7 @@ code{word-break:break-all}
 const $=id=>document.getElementById(id);
 const statusBox=$('status'),results=$('results');
 let busy=false,curMode='consoles',curSlug='',curPage=1,curTitle='';
-const sel=new Map(); // url -> {t, img}
+const sel=new Map(); // url -> {t, img, src}
 const esc=s=>(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function setStatus(t,err){statusBox.textContent=t;statusBox.className='status'+(err?' err':'');}
 function fmtSize(n){if(!n)return'';const u=['B','KB','MB','GB'];let i=0;
@@ -375,11 +375,13 @@ function renderGrid(games){
  const g=$('grid');
  for(const gm of games){
   const el=document.createElement('label');el.className='g';
-  el.innerHTML=`<input type="checkbox" class="pick" data-u="${gm.url}" data-t="${esc(gm.title)}" data-img="${gm.thumb||''}">
+  // gm.source = แหล่งที่มาของเกมต่อตัว ('romsgames'|'romsfun' — มาจากโหมดรวมของ API)
+  // เก็บใน data-src เพื่อให้ quickDl/batch เรียก resolve ด้วย source ให้ตรงต่อเกมเสมอ
+  el.innerHTML=`<input type="checkbox" class="pick" data-u="${gm.url}" data-t="${esc(gm.title)}" data-img="${gm.thumb||''}" data-src="${gm.source||''}">
   ${gm.thumb?`<img src="${gm.thumb}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`:'<div class="ph">🎮</div>'}
   <button class="q" title="ดึงลิงค์และเริ่มดาวน์โหลดเกมนี้ทันที">⬇</button>
-  <div class="gt">${esc(gm.title)}</div>`;
-  el.querySelector('.q').onclick=ev=>{ev.preventDefault();ev.stopPropagation();quickDl(gm.url,gm.title);};
+  <div class="gt">${esc(gm.title)} ${gm.source&&gm.source!==SRC?`<span class="badge" style="font-size:.6rem">${esc(gm.source)}</span>`:''}</div>`;
+  el.querySelector('.q').onclick=ev=>{ev.preventDefault();ev.stopPropagation();quickDl(gm.url,gm.title,gm.source);};
   const cb=el.querySelector('.pick');
   if(sel.has(cb.dataset.u))cb.checked=true;
   cb.onchange=updSel;
@@ -410,7 +412,7 @@ $('selClear2').onclick=()=>{document.querySelectorAll('#grid .pick').forEach(cb=
 function clearSel(){sel.clear();updSel();}
 function updSel(){
  document.querySelectorAll('#grid .pick').forEach(cb=>{
-  if(cb.checked)sel.set(cb.dataset.u,{t:cb.dataset.t,img:cb.dataset.img});
+  if(cb.checked)sel.set(cb.dataset.u,{t:cb.dataset.t,img:cb.dataset.img,src:cb.dataset.src||''});
   else sel.delete(cb.dataset.u);});
  $('nsel').textContent=sel.size;
  $('selbar').hidden=sel.size===0;
@@ -427,10 +429,12 @@ $('qgo').onclick=doSearch;
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter')doSearch();});
 
 /* ---------- ดึงลิงค์ + โหลด ---------- */
-async function quickDl(url,title){
+async function quickDl(url,title,src){
  if(busy)return;busy=true;setStatus('กำลังขอลิงค์: '+title+' ...');
  try{
-  const g=await jget('/api/link?url='+encodeURIComponent(url)+srcQ('&'));
+  // มี source ต่อเกม (โหมดรวม) → ใช้ตัวนั้นตรง ๆ ไม่งั้นตามแหล่งที่เลือกไว้ (srcQ)
+  const sq=src?'&source='+encodeURIComponent(src):srcQ('&');
+  const g=await jget('/api/link?url='+encodeURIComponent(url)+sq);
   results.appendChild(gameCard(g));
   if(g.files){setStatus('ได้ลิงก์แล้ว: '+(g.title||title)+' — '+(g.source==='romsfun'
    ?'กดปุ่มไฟล์ด้านล่างเพื่อเปิดลิงก์ CDN ตรง (เซ็น ~24 ชม.)'
@@ -451,7 +455,7 @@ async function batch(mode){ // mode: 'dl' | 'link'
  for(const [u,item] of items){
   try{
    setStatus(`กำลังดึงลิงค์ (${++i}/${items.length}): ${item.t}`);
-   const g=await jget('/api/link?url='+encodeURIComponent(u)+srcQ('&'));
+   const g=await jget('/api/link?url='+encodeURIComponent(u)+(item.src?'&source='+encodeURIComponent(item.src):srcQ('&')));
    results.appendChild(gameCard(g));
    if(mode==='dl'&&!g.files){if(g.link&&g.link.download_url)dlFinal(g.link.download_url);else dlFile(g.link.url,g.link.name);}
    ok++;

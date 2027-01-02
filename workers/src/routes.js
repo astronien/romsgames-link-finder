@@ -2,7 +2,7 @@
 // และ handler ของแหล่งอื่น (nswpedia/romsfun/gbdev) + handleFile (พร็อกซีสตรีมดาวน์โหลด)
 // router ที่เลือกใช้ handler เหล่านี้อยู่ใน index.js — โยน error ขึ้นไปให้ errorGuard จับแล้วเปลี่ยนเป็น JSON ให้เอง
 import {
-  BASE, fetchPage, fetchSearch, getDownloadLink,
+  BASE, fetchPage, fetchSearch, fetchConsoles, getDownloadLink,
   openFileStream, isRomsUrl, UpstreamHTTPError,
 } from "./core.js";
 import { CORS, json } from "./shared.js";
@@ -11,7 +11,84 @@ import * as nsw from "./sources/nswpedia.js";
 import * as rf from "./sources/romsfun.js";
 import * as hh from "./sources/gbdev.js";
 
-async function handleGames(qs) {
+// ---------------------------------------------------------------- รวม romsfun เข้ากับ romsgames (merge)
+// เมื่อเรียก /api/games หรือ /api/search ด้วย source=romsgames (ค่าเริ่มต้น) และ deployment เปิด
+// romsfun ด้วย ระบบจะยิง romsfun พร้อมกันแล้ว "สลับรายการ 1:1" กลับมาเป็น list เดียว:
+//   • เกมทุกตัวมี field `source` ระบุที่มา ("romsgames" | "romsfun") — ผู้เรียก (แอป) ใช้ค่านี้
+//     เรียกกลับ: /api/resolve?source=<ค่า field source>&url=<games[].url>  ให้ตรงต่อเกมเสมอ
+//   • เกมจาก romsfun ตอบเป็น files[] หลายไฟล์ (ผ่าน /api/resolve?source=romsfun) ไม่ใช่ link เดียว
+//   • ใส่ &merge=0 เพื่อได้เฉพาะ romsgames เหมือนเดิม (integration เดิมที่ยังไม่อัปเดต)
+//   • การจับคู่หมวดเครื่อง: เทียบ "ชื่อกลาง" ของหมวดจาก catalog ทั้งสองแหล่ง (Cron อุ่นไว้ใน KV
+//     แล้ว → อ่านเร็ว ไม่เพิ่มโควตาเขียนเลย) — หมวดไหนจับคู่ไม่ได้ รายการนั้นแสดงเฉพาะ romsgames
+//   • เจอเกมชื่อเดียวกันทั้งสองเว็บ = โชว์ทั้งคู่พร้อมป้าย source (ไฟล์/region อาจต่างกันจริง)
+//   • response เดิมของ romsgames ไม่ถูกเปลี่ยน field เดิมใด ๆ — เพิ่ม source/merged เข้าไปเท่านั้น
+
+// ตัดวงเล็บ/สัญลักษณ์ แล้วคงไว้แต่ a-z0-9 เป็นคำคั่น — ใช้เทียบชื่อหมวดแบบหลวม ๆ
+const _normName = (s) => String(s || "").toLowerCase().replace(/\(.*?\)/g, " ")
+  .replace(/[^a-z0-9]+/g, " ").trim();
+
+// ชื่อกลางของหมวดเครื่อง — ยุบ "Gameboy Advance ROMs" / "GBA" / "Game Boy Advance" เป็นค่าเดียวกัน
+// ลำดับ rule สำคัญ: เช็กชื่อยาวก่อนชื่อสั้นเสมอ (advance ก่อน gameboy · 3ds ก่อน ds · 2600 ก่อน atari)
+export function canonConsole(name) {
+  const s = _normName(name);
+  const rules = [
+    [/game\s*boy\s*adv(ance)?\b|^gba\b/, "gameboy advance"],
+    [/game\s*boy\s*col(or)?\b|^gbc\b/, "gameboy color"],
+    [/game\s*boy\b|^gb\b|^dmg\b/, "gameboy"],
+    [/nintendo\s*3\s*ds\b|^3ds\b/, "3ds"],
+    [/nintendo\s*ds\b|^nds\b|^ds\b/, "ds"],
+    [/super\s*nintendo\b|snes\b|super\s*famicom\b/, "super nintendo"],
+    [/nintendo\s*64\b|^n64\b/, "nintendo 64"],
+    [/play\s*station\s*2\b|^ps2\b/, "playstation 2"],
+    [/play\s*station\s*portable\b|^psp\b/, "psp"],
+    [/play\s*station\b|^psx\b|^ps ?1\b/, "playstation"],
+    [/sega\s*genesis\b|mega\s*drive\b/, "sega genesis"],
+    [/master\s*system\b/, "sega master system"],
+    [/game\s*gear\b/, "game gear"],
+    [/atari\s*2600\b/, "atari 2600"],
+    [/virtual\s*boy\b/, "virtual boy"],
+    [/wonder\s*swan\s*col(or)?\b/, "wonderswan color"],
+    [/wonder\s*swan\b/, "wonderswan"],
+    [/^nes\b|famicom\b/, "nes"],
+  ];
+  for (const [re, key] of rules) if (re.test(s)) return key;
+  return s;   // นอกเหนือจากนี้เทียบ "ตรงตัวหลัง norm" เท่านั้น — ไม่เดา กันจับคู่ผิดเครื่อง
+}
+
+// จับคู่ slug หมวด romsgames → slug หมวด romsfun จาก catalog ทั้งคู่ — ไม่เจอ/พลาด คืน null
+// ลำดับการเทียบ: (1) slug ตรงตัว (หลายเว็บใช้ slug คล้ายกัน) → (2) ชื่อกลางตรงกัน
+// (catalog ผ่าน Map → KV ที่ Cron อุ่นไว้ จึงแพงแค่ 0-2 subrequest เมื่อ isolate อุ่นแล้ว)
+export function mapRgConsoleToRf(slug, rgCat, rfCat) {
+  try {
+    const rfList = (rfCat && rfCat.consoles) || [];
+    if (rfList.some((c) => c.slug === slug)) return slug;   // slug ตรงกันเป๊ะ → ใช้เลย
+    const rgC = ((rgCat && rgCat.consoles) || []).find((c) => c.slug === slug);
+    if (!rgC) return null;
+    const key = canonConsole(rgC.name);
+    if (!key) return null;
+    const hit = rfList.find((c) => canonConsole(c.name) === key);
+    return hit ? hit.slug : null;
+  } catch { return null; }
+}
+
+// สลับรายการ 1:1 เริ่มที่ romsgames แล้วติด field source ให้ทุกตัว — ผู้เรียกใช้แยกที่มาได้ทันที
+export function mergeGameLists(rgGames, rfGames) {
+  const a = (rgGames || []).map((g) => ({ ...g, source: "romsgames" }));
+  const b = (rfGames || []).map((g) => ({ ...g, source: "romsfun" }));
+  const out = [];
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    if (i < a.length) out.push(a[i]);
+    if (i < b.length) out.push(b[i]);
+  }
+  return out;
+}
+
+const filterByQ = (games, q) => q
+  ? (games || []).filter((g) => (g.title || "").toLowerCase().includes(q))
+  : (games || []);
+
+async function handleGames(qs, canMerge = false) {
   const slug = (qs.get("console") || "").trim();
   if (!/^[a-z0-9-]{2,60}$/.test(slug)) {
     return json({ error: "ต้องระบุ console=slug (ดูรายชื่อจาก /api/consoles)" }, 400);
@@ -20,8 +97,33 @@ async function handleGames(qs) {
   if (!Number.isFinite(page)) page = 1;
   page = Math.max(1, Math.min(page, 500));
   const q = (qs.get("q") || "").trim().toLowerCase();
+  const merge = canMerge && (qs.get("merge") || "").trim() !== "0";
   let data;
   try {
+    if (merge) {
+      // ยิง 3 อย่างพร้อมกัน: หน้าลิสต์ romsgames + catalog ทั้งสองแหล่ง (สำหรับจับคู่หมวด)
+      // — catalog ผ่านแคช Map/KV แล้วส่วนใหญ่ จึงเสียเวลาเพิ่มแค่ทริป romsfun เท่าตัว romsgames
+      const [rgData, rgCat, rfCat] = await Promise.all([
+        fetchPage(`${BASE}/roms/${slug}/?page=${page}&sort=popularity`),
+        fetchConsoles().catch(() => null),
+        rf.fetchGenres().catch(() => null),
+      ]);
+      data = rgData;
+      const rfSlug = await mapRgConsoleToRf(slug, rgCat, rfCat);
+      const rfData = rfSlug
+        ? await rf.fetchGames({ console: rfSlug, page }).catch(() => null)
+        : null;
+      const games = mergeGameLists(filterByQ(data.games, q), rfData ? filterByQ(rfData.games, q) : null);
+      const pages = [...new Set([...(data.pages || []), ...((rfData && rfData.pages) || [])])].sort((a, b) => a - b);
+      return json({
+        mode: "listing", source: "romsgames", url: data.url,
+        games, page, pages,
+        prev: pages.includes(page - 1) ? page - 1 : null,
+        next: pages.includes(page + 1) ? page + 1 : null,
+        merged: { sources: ["romsgames", "romsfun"], rf_console: rfSlug, rf_ok: Boolean(rfData) },
+        ...(q ? { filtered_by: q } : {}),
+      });
+    }
     data = await fetchPage(`${BASE}/roms/${slug}/?page=${page}&sort=popularity`);
   } catch (e) {
     if (e instanceof UpstreamHTTPError && e.status === 404) {
@@ -29,19 +131,35 @@ async function handleGames(qs) {
     }
     throw e;
   }
-  if (q) {
-    const games = (data.games || []).filter((g) => (g.title || "").toLowerCase().includes(q));
-    data = { ...data, games, filtered_by: q };
-  }
-  return json(data);
+  // โหมดเดิม (merge=0 หรือ deployment ไม่เปิด romsfun) — คง response เดิม เพียงเติม field source
+  return json({
+    ...data,
+    source: "romsgames",
+    games: filterByQ(data.games, q).map((g) => ({ ...g, source: "romsgames" })),
+    ...(q ? { filtered_by: q } : {}),
+  });
 }
 
-async function handleSearch(qs) {
+async function handleSearch(qs, canMerge = false) {
   const q = (qs.get("q") || "").trim().slice(0, 80);
   if (!q) {
     return json({ error: "ต้องระบุ q=คำค้นหา เช่น /api/search?q=pokemon" }, 400);
   }
-  return json(await fetchSearch(q));
+  const merge = canMerge && (qs.get("merge") || "").trim() !== "0";
+  if (!merge) {
+    const d = await fetchSearch(q);
+    return json({
+      ...d, source: "romsgames",
+      games: (d.games || []).map((g) => ({ ...g, source: "romsgames" })),
+    });
+  }
+  // ค้นสองเว็บพร้อมกัน — romsfun คืน 10 ผลแรกเท่านั้น (เว็บเขาไม่มีหน้าแบ่งของผลค้นหา)
+  const [rg, rfd] = await Promise.all([fetchSearch(q), rf.fetchSearch(q).catch(() => null)]);
+  const games = mergeGameLists(rg.games, rfd ? rfd.games : null);
+  return json({
+    ...rg, source: "romsgames", games,
+    merged: { sources: ["romsgames", "romsfun"], rf_ok: Boolean(rfd) },
+  });
 }
 
 async function handleLookup(qs) {

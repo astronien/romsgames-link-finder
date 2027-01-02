@@ -69,8 +69,8 @@ function infoResponse(enabled, adminEnabled) {
     "GET /status": "หน้าสถานะแคช Cron: อุ่นแล้วกี่หมวด สดแค่ไหน ใช้โควตาเขียน KV เท่าไร (เปิดในเบราว์เซอร์, รีเฟรชเองทุก 2 นาที)",
     "GET /api/warm-status": "สถานะแคช Cron แบบ JSON (ข้อมูลชุดเดียวกับหน้า /status)",
     "GET /api/consoles": "รายชื่อหมวดเครื่องเกมทั้งหมด",
-    "GET /api/games?console={slug}&page={n}&q={คำ}": "รายการเกมของหมวด (แบ่งหน้า, กรองด้วย q ได้)",
-    "GET /api/search?q={คำ}": "ค้นหาเกมทั้งเว็บ",
+    "GET /api/games?console={slug}&page={n}&q={คำ}": "รายการเกมของหมวด (แบ่งหน้า, กรองด้วย q ได้) — source=romsgames รวม romsfun ให้ด้วย (เกมทุกตัวมี field source · &merge=0 เพื่อเอาเฉพาะ romsgames)",
+    "GET /api/search?q={คำ}": "ค้นหาเกมทั้งเว็บ — source=romsgames รวม romsfun ให้ด้วย (เกมทุกตัวมี field source · &merge=0 เพื่อปิด)",
     "GET /api/lookup?url={หน้า}": "อ่านหน้าเกม/หน้ารวม สรุปเป็น JSON (ยังไม่ดึงลิงก์)",
     "GET /api/resolve?url={หน้าเกม}|slug={slug}": "ดึงลิงก์ดาวน์โหลดพร้อมใช้ (link.download_url) — กดโหลดได้เลย ระบบแนบ header ที่จำเป็นให้เอง",
     "GET /api/dl/{รหัส}": "ดาวน์โหลดจากลิงก์ที่ /api/resolve สร้างให้ (แนบ header ให้อัตโนมัติ, รองรับ Range, อายุ ~6 ชม.)",
@@ -105,6 +105,9 @@ function infoResponse(enabled, adminEnabled) {
   if (enabled.includes("romsgames")) {
     notes.push("source=romsgames (ค่าเริ่มต้น): resolve คืน link.download_url พร้อมโหลดทันทีผ่านเซิร์ฟเวอร์นี้ (แนบ header ที่โฮสต์ไฟล์บังคับให้เอง, รองรับ Range, อายุ ~6 ชม. — หมดอายุ resolve ใหม่)");
     notes.push("หน้าเกม/หมวดของ romsgames ถูกอ้างแบบ path ตัดโดเมนออก (เช่น url=\"/gameboy-advance-rom-x/\") — เรียกกลับด้วย resolve?url=… หรือ slug=… ได้เท่ากัน และ response ไม่เปิดเผยโดเมนไฟล์ต้นทาง");
+  }
+  if (enabled.includes("romsgames") && enabled.includes("romsfun")) {
+    notes.push("merge (สำหรับแอป): /api/games + /api/search ของ romsgames รวมผล romsfun ให้แล้ว (สลับ 1:1, ใส่ &merge=0 เพื่อปิด) — เกมทุกตัวมี field source ('romsgames'|'romsfun') ให้เรียก /api/resolve?source=<ค่า field นี้>&url=<games[].url> ให้ตรงต่อเกม · เกม romsfun ตอบเป็น files[] (หลายไฟล์ เลือกโหลดได้) ไม่ใช่ link เดียว · response มี field merged บอกสถานะการรวม");
   }
   if (enabled.includes("nswpedia")) {
     notes.push("source=nswpedia: ไฟล์โฮสต์บน 1fichier — resolve คืนลิงก์ตรงต่อไฟล์ (ไม่ผ่าน /api/download) เปิดโหลดเองตามกติกา 1fichier");
@@ -206,13 +209,14 @@ export default {
             ? await errorGuard(handleRfGames(searchParams), "page")
             : source === "gbdev"
             ? await errorGuard(handleHhGames(searchParams), "page")
-            : await handleGames(searchParams);
+            // มาชุดนี้ = romsgames — เปิด merge ผล romsfun เมื่อ deployment เปิด romsfun ด้วย (merge=0 ปิดเองได้)
+            : await handleGames(searchParams, enabled.includes("romsfun"));
         case "/api/search":
           return await errorGuard(
             source === "nswpedia" ? handleNswSearch(searchParams)
             : source === "romsfun" ? handleRfSearch(searchParams)
             : source === "gbdev" ? handleHhSearch(searchParams)
-            : handleSearch(searchParams), "search");
+            : handleSearch(searchParams, enabled.includes("romsfun")), "search");
         case "/api/lookup":
           return await errorGuard(
             source === "nswpedia" ? handleNswLookup(searchParams)

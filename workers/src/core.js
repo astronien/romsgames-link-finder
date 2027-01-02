@@ -124,19 +124,21 @@ export async function cachePutJson(url, obj) {
 // ชั้นนี้เก็บ "ผลที่แกะแล้ว" (JSON ของหน้าลิสต์/catalog) ลง KV binding CONFIG_KV ตัวเดียวกับ dlstore
 // (key ขึ้นต้นด้วย KV_PREFIX ไม่ชนกับ key "dl:" ของลิงก์ดาวน์โหลด) — KV เห็นทั่วโลกทุก colo ใน ~10-50ms
 // อ่าน: request ที่พลาด Map จะลอง KV ก่อนยิง upstream — เจอ = ตอบทันที ไม่ต้องไปเว็บต้นทาง ไม่โดนหน่วง
-// เขียน: ทำเฉพาะตอน warmAll() ใน warm.js (Cron ทุกชั่วโมง) เท่านั้น — คุมปริมาณเขียนไม่ให้เกินโควตา KV
+// เขียน: ทำเฉพาะตอน warmAll() ใน warm.js (Cron) เท่านั้น และ kvPutJson จะ "เทียบค่าเดิมก่อนเขียนเสมอ"
+//        — เขียนเฉพาะวันที่เนื้อหาเปลี่ยนจริง (โควตาเขียนฟรี 1,000/วันทั้งบัญชี แต่อ่านได้ 100,000/วัน
+// จึงใช้ "อ่าน 1 ครั้งแทนการเขียน" ทุกครั้งที่ทำได้ — การเขียนของระบบอุ่นแคชลดลงมากกว่า 10 เท่า)
 let _kv = null;
 export function setKvStore(kv) { _kv = kv && typeof kv.get === "function" ? kv : null; }
 
-export const KV_TTL = 43200;  // วินาที (12 ชม.) — sweep หมุนอุ่นครบทุกหมวดใน ~9 ชม. TTL จึงต้องยาวกว่ารอบหมุน
+export const KV_TTL = 604800;  // วินาที (7 วัน) — ตั้งแต่ทำ "เขียนเมื่อข้อมูลเปลี่ยน" (ดู kvPutJson) TTL ไม่ได้
+// กำหนดความสดของข้อมูลอีกต่อไป: cron ยิงตรวจกับต้นทางทุกรอบแล้ว เขียนใหม่เฉพาะวันที่เนื้อหาเปลี่ยนจริง
+// TTL ยาวจึงทำหน้าที่เป็นตัวเก็บขยะเท่านั้น — key ของหมวดที่ถอดออกจากระบบจะหายไปเองใน 7 วัน
 // (export เพื่อให้ warmstatus.js คำนวณ "เวลาที่เขียนล่าสุด" จาก expiration ของ key ได้ตรงกันเสมอ)
-// เพื่อไม่ให้หน้าไกล ๆ หมดอายุก่อนรอบอุ่นถัดไปจะเขียนทับ (ถ้า Cron ทำงานปกติ ข้อมูลเก่าจริงไม่เกิน ~9 ชม.
-// หรือ ~1 ชม. สำหรับหมวดยอดนิยม — TTL ยาวเป็นตัวกันข้อมูลหายตอนรอบอุ่นพลาดซ้ำ ๆ เท่านั้น)
 
 // prefix ของ key แคชอุ่น — warmstatus.js import ค่านี้ไป list ด้วย ต้องตรงกันเสมอ
 // v2 (1 ม.ค. 2027): bump จาก "warm:" เพื่อเพิกถอนแคชชุดเก่าที่แกะภาพปกผิด (ปกซ้ำ/ปกไม่ตรงชื่อเกม)
 // ทันทีหลัง deploy — ข้อมูลเก่าถูกทิ้งให้หมดอายุเอง (ไม่ใช้โควตาเขียน) ระบบอุ่นใหม่ด้วย parser ตัวใหม่
-// ภายในรอบ cron (hot ≤1 ชม. · sweep ครบทุกหมวด ~9 ชม.) ช่วงว่าง API จะยิงหน้าจริงเอง ข้อมูลถูกต้องเสมอ
+// ภายในรอบ cron (hot ≤1 ชม. · sweep ครบทุกหมวด ~12 ชม.) ช่วงว่าง API จะยิงหน้าจริงเอง ข้อมูลถูกต้องเสมอ
 // (ครั้งต่อไปที่ต้องการ invalidates ทั้งชุด ให้เปลี่ยน v2 → v3)
 export const KV_PREFIX = "warm2:";
 
@@ -149,10 +151,28 @@ export async function kvGetJson(key) {
   return undefined;
 }
 
+// เขียนแบบประหยัดโควตา (1 ม.ค. 2027 — แก้อาการโดนแจ้งว่า "ใช้โควตา KV ฟรีเกิน 50% ของวัน"):
+// ก่อน put ทุกครั้งจะ getWithMetadata ค่าเดิมมาเทียบ (1 read op — โควตาอ่าน 100,000/วัน เหลือเฟือ)
+//   • เนื้อหาเหมือนเดิมเป๊ะ + TTL คงเหลือ > KV_REFRESH_AHEAD → ข้าม ไม่เขียน (เสียแค่ 1 read)
+//   • เนื้อหาเหมือนเดิมแต่ TTL ใกล้หมด → เขียนทับเพื่อ keep-alive (กัน key ตายกลางคัน)
+//   • เนื้อหาต่างจากเดิม → เขียนทับตามปกติ (TTL เริ่มนับใหม่)
+// ผล: ระบบอุ่นแคชที่เดิมเขียน ~700 ครั้ง/วันทุกรอบ cron เหลือเขียนเฉพาะวันที่ข้อมูลต้นทางเปลี่ยนจริง
+//      (~50-90 ครั้ง/วัน) — หมายเหตุ: เทียบเป็น string ทั้งก้อน ไม่ต้อง hash/parse ใด ๆ แม่นยำ 100%
+export const KV_REFRESH_AHEAD = 172800;   // วินาที (48 ชม.) — เหลือน้อยกว่านี้แม้เนื้อหาเดิมก็เขียนทับ
+
 export async function kvPutJson(key, obj) {
-  if (!_kv || obj === undefined || obj === null) return;
-  try { await _kv.put(KV_PREFIX + key, JSON.stringify(obj), { expirationTtl: KV_TTL }); }
-  catch { /* เกินโควตา/เขียนไม่ได้ → ข้าม ยังมีแคช Map + Cache API ค้ำอยู่ */ }
+  if (!_kv || obj === undefined || obj === null) return false;
+  try {
+    const value = JSON.stringify(obj);
+    const cur = await _kv.getWithMetadata(KV_PREFIX + key);
+    if (cur && cur.value === value && cur.metadata && cur.metadata.expiration) {
+      const remain = cur.metadata.expiration - Math.floor(Date.now() / 1000);
+      if (remain > KV_REFRESH_AHEAD) return false;   // ข้อมูลเดิม + TTL ยังยาว → ไม่เสียโควตาเขียน
+    }
+    await _kv.put(KV_PREFIX + key, value, { expirationTtl: KV_TTL });
+    return true;
+  } catch { /* เกินโควตา/เขียนไม่ได้ → ข้าม ยังมีแคช Map + Cache API ค้ำอยู่ */ }
+  return false;
 }
 
 // key ของแคช KV ฝั่ง romsgames — warm.js เรียบ key จาก args ชุดเดียวกับตอนอ่าน จึงตรงกันเสมอ

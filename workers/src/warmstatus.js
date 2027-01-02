@@ -1,8 +1,10 @@
 // warmstatus.js — หน้า/endpoint รายงานสถานะแคช Cron (หน้านี้อ่านอย่างเดียว ไม่เขียน KV เอง)
 //
 // ที่มาของข้อมูล 2 ส่วน:
-//   1) KV list คืน "expiration" ของทุก key — ตัวอุ่น (warm.js) เขียนแคชด้วย TTL 12 ชม. เสมอ
-//      เวลาที่เขียนครั้งล่าสุดจึงคำนวณย้อนได้ = expiration − 12 ชม. → รู้ว่าแคชสดแค่ไหน ใช้โควตาเขียนเท่าไร
+//   1) KV list คืน "expiration" ของทุก key — ตัวอุ่น (warm.js) เขียนแคชด้วย TTL 7 วันเสมอ
+//      เวลาที่เขียนครั้งล่าสุดจึงคำนวณย้อนได้ = expiration − 7 วัน → รู้ว่าเขียนเมื่อไร ใช้โควตาเขียนเท่าไร
+//      (ตั้งแต่ 1 ม.ค. 2027 แคช "เขียนเฉพาะเมื่อข้อมูลเปลี่ยน" — key เก่าไม่ได้แปลว่าข้อมูลเก่า เพราะ
+//       cron ยังยิงตรวจกับต้นทางทุกรอบ แล้วข้ามการเขียนถ้าเนื้อหาเหมือนเดิม)
 //   2) key stats (KV_PREFIX + "stats" = warm2:stats) ที่ warm.js รวมทุกรอบอุ่น — จำนวนเกมในหน้าแรกที่อุ่นแล้วต่อเครื่อง (g)
 //      ขนาดคลังเป็นหน้า (p) และจำนวนเกมทั้งคลังที่แหล่งรายงาน (r เฉพาะ gbdev) จับคู่กับ catalog ใน KV
 //      เพื่อโชว์ "อุ่นแล้วกี่เครื่อง เครื่องละกี่เกม" โดยไม่ต้องอ่าน key หน้าลิสต์ทุกใบ (จะเกินเพดาน subrequest)
@@ -341,7 +343,7 @@ code{background:#eef1f7;border-radius:4px;padding:.05rem .3rem;font-size:.82rem}
 <body><div class="wrap">
 <h1>สถานะแคช Cron</h1>
 <p class="muted">รวม ${fmtNum(d.totalKeys)} key ในคลัง (prefix <code>${esc(d.kvPrefix)}</code>) ·
-  เขียนล่าสุด 1 ชม. ${fmtNum(d.writesLastHour)} ครั้ง (โควตา ${fmtNum(d.kvFreeWritesPerDay)}/วันทั้งบัญชี) ·
+  เขียนจริงล่าสุด 1 ชม. ${fmtNum(d.writesLastHour)} ครั้ง (โควตา ${fmtNum(d.kvFreeWritesPerDay)}/วันทั้งบัญชี — เขียนน้อย = ปกติ เพราะเขียนเฉพาะเมื่อข้อมูลเปลี่ยน) ·
   เปิดใช้ ${d.enabledSources.map((s) => `<code>${esc(s)}</code>`).join(" ")} ·
   อัปเดต ${esc(now.toLocaleTimeString("th-TH"))} (หน้ารีเฟรชเองทุก 2 นาที)</p>
 
@@ -351,16 +353,19 @@ code{background:#eef1f7;border-radius:4px;padding:.05rem .3rem;font-size:.82rem}
     <span class="dot" style="background:#2e9e5b"></span>&lt; 1 ชม.: ${t.fresh_1h} ·
     <span class="dot" style="background:#7a956b"></span>&lt; 3 ชม.: ${t.old_3h} ·
     <span class="dot" style="background:#d9a441"></span>&lt; 9 ชม.: ${t.old_9h} ·
-    <span class="dot" style="background:#c25b4e"></span>ใกล้หมดอายุ: ${t.stale_12h}
+    <span class="dot" style="background:#c25b4e"></span>เขียนล่าสุด &gt; 9 ชม.: ${t.stale_12h}
     · เก่าที่สุด ${esc(fmtAge(t.oldest_age_min))}
   </div>
+  <div class="legend">ตั้งแต่ 1 ม.ค. 2027 ระบบ "เขียนเฉพาะเมื่อข้อมูลเปลี่ยน" — cron ยังยิงตรวจกับต้นทางทุกรอบ
+    (หมวดยอดนิยมทุกชั่วโมง · หมวดอื่นหมุนตรวจครบทุก ~12 ชม.) แล้วข้ามการเขียนถ้าเนื้อหาเหมือนเดิม
+    key ที่เขียนนานแล้วจึงไม่ได้แปลว่าข้อมูลเก่า — เนื้อหาใน key ตรงกับต้นทางตอนตรวจครั้งล่าสุดเสมอ</div>
 </div>
 
 <div class="card">
   <h2>เกมต่อเครื่อง (นับจากหน้าที่ cron อุ่นล่าสุด)</h2>
   <table>
     <thead><tr><th>เครื่อง / หมวด</th><th>เกมเปิดได้ทันที</th><th>ทั้งคลัง</th><th>อุ่นเมื่อ</th></tr></thead>
-    <tbody>${consoleRows || `<tr><td colspan="4" class="muted">ยังไม่มีตัวนับ — จะเริ่มนับหลัง cron รอบแรกหลัง deploy (นาที 13) และครบทุกหมวดภายใน ~9 ชม.</td></tr>`}</tbody>
+    <tbody>${consoleRows || `<tr><td colspan="4" class="muted">ยังไม่มีตัวนับ — จะเริ่มนับหลัง cron รอบแรกหลัง deploy (นาที 13) และครบทุกหมวดภายใน ~12 ชม.</td></tr>`}</tbody>
   </table>
   <div class="legend">${gamesSummary}</div>
   <div class="legend">"เกมเปิดได้ทันที" = เกมในหน้าแรกของหมวดที่ cron อุ่นไว้ใน KV เปิด API หมวดนั้นแล้วตอบจากแคชทันที
@@ -385,14 +390,14 @@ code{background:#eef1f7;border-radius:4px;padding:.05rem .3rem;font-size:.82rem}
 </div>
 
 <div class="card">
-  <h2>หมวดยอดนิยม (อุ่นทุกชั่วโมง — สดไม่เกิน 1 ชม.)</h2>
+  <h2>หมวดยอดนิยม (ตรวจกับต้นทางทุกชั่วโมง — ข้อมูลสดไม่เกิน 1 ชม.)</h2>
   ${hotChips}
 </div>
 
 <p class="muted">
   โครงสร้าง cron ตาม [triggers] ใน wrangler.toml: hot นาที 13 ทุกชั่วโมง (catalog + หมวดยอดนิยม) ·
   sweep นาที 37 และ 49 (หมุนอุ่นหน้า 1 ของทุกหมวดทุกแหล่ง) ·
-  "อุ่นครั้งล่าสุด" คำนวณจาก TTL คงเหลือของ key ใน KV — ระบบสถานะนี้อ่านอย่างเดียว ไม่เขียน KV เพิ่ม ·
+  "อุ่นครั้งล่าสุด" คำนวณจาก TTL คงเหลือของ key ใน KV (TTL 7 วัน — เนื้อหาเดิมจะเขียนทับกันหมดอายุเมื่อ TTL เหลือ &lt; 48 ชม.) — ระบบสถานะนี้อ่านอย่างเดียว ไม่เขียน KV เพิ่ม ·
   ตัวนับเกมต่อเครื่องมาจาก key <code>${KV_PREFIX}stats</code> ที่ cron รวมทุกรอบอุ่น ·
   ดูแบบ JSON ได้ที่ <code>/api/warm-status</code>
 </p>

@@ -166,7 +166,9 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
       <li><code>console</code> (บังคับ) — slug จาก /api/consoles เช่น <code>gameboy-advance</code></li>
       <li><code>page</code> — เลขหน้า เริ่มที่ 1 (ค่าเริ่มต้น 1, สูงสุด 500)</li>
       <li><code>q</code> — กรองเฉพาะเกมที่ชื่อมีคำนี้ในหน้านั้น ๆ</li>
+      <li><code>merge</code> — เมื่อเลือก <code>source=romsgames</code> (ค่าเริ่มต้น) และ deployment เปิด romsfun ด้วย ระบบจะรวมผล romsfun ให้อัตโนมัติ (สลับ 1:1) — ใส่ <code>merge=0</code> เพื่อเอาเฉพาะ romsgames เหมือนเดิม</li>
     </ul>
+    <p class="sub" data-src="romsfun">โหมดรวม (merge): เกมทุกตัวมี field <code>source</code> ("romsgames" | "romsfun") และ response มี field <code>merged</code> บอกสถานะ — เวลาดึงลิงก์ให้เรียก <code>/api/resolve?source=&lt;ค่า field source&gt;&amp;url=&lt;games[].url&gt;</code> ให้ตรงต่อเกมเสมอ (เกม romsfun จะได้ <code>files[]</code> หลายไฟล์ ไม่ใช่ <code>link</code> เดียว) · หมวดไหนจับคู่ romsfun ไม่เจอจะแสดงเฉพาะ romsgames ตามปกติ (<code>merged.rf_console</code> เป็น null)</p>
     <pre><code class="curl-games">curl "…/api/games?console=gameboy-advance&amp;page=1"</code></pre>
     <pre><code>{
   "mode": "listing",
@@ -187,6 +189,7 @@ curl ".../api/resolve?source=gbdev&amp;slug=adjustris"
   <h2><span class="m">GET</span><code>/api/search?q={คำค้น}</code></h2>
   <div class="card">
     <pre><code class="curl-search">curl "…/api/search?q=pokemon"</code></pre>
+    <p class="sub" data-src="romsfun">เมื่อ source=romsgames + เปิด romsfun: ค้นสองเว็บพร้อมกันแล้วรวมผล (romsfun ให้ 10 ผลแรกเท่านั้น เพราะเว็บต้นทางไม่มีหน้าแบ่งของผลค้นหา) — เกมทุกตัวมี field <code>source</code> · ใส่ <code>&amp;merge=0</code> เพื่อปิดการรวม</p>
     <pre><code>{ "mode": "listing", "url": "/search/?q=pokemon",
   "games": [ { "slug": …, "url": …, "title": …, "thumb": … }, … ],
   "page": 1, "pages": [], "prev": null, "next": null }</code></pre>
@@ -250,13 +253,15 @@ const gba = cat.consoles.find(c =&gt; c.slug === "gameboy-advance");
 // 2) เกมหน้าแรกของหมวด (เลื่อนหน้าด้วย d.next / d.prev)
 const list = await (await fetch(`${BASE}/api/games?console=${gba.slug}&amp;page=1`)).json();
 
-// 3) ลิงก์ดาวน์โหลดพร้อมใช้ของเกมแรก
+// 3) ลิงก์ดาวน์โหลดพร้อมใช้ — ส่ง source= ตาม field source ของเกมกลับมาเสมอ
+//    (สำคัญในโหมดรวม: romsgames → link เดียว, romsfun → files[] หลายไฟล์)
 const game = list.games[0];
-const info = await (await fetch(`${BASE}/api/resolve?slug=${encodeURIComponent(game.slug)}`)).json();
-console.log(info.title, info.link.name, info.link.size);
+const info = await (await fetch(`${BASE}/api/resolve?url=${encodeURIComponent(game.url)}&source=${game.source||""}`)).json();
+console.log(info.title, info.link ? info.link.name
+  : (info.files||[]).map(f => f.name).join(", "));
 
-// 4) ดาวน์โหลด — ลิงก์เดียวจบ ระบบแนบ header ที่จำเป็นให้เอง
-location.href = info.link.download_url;</code></pre>
+// 4) ดาวน์โหลด — romsgames: ลิงก์เดียวจบ (แนบ header ให้เอง) · romsfun: เปิด f.url ตรง
+location.href = info.link ? info.link.download_url : info.files[0].url;</code></pre>
   </div>
 
   <h2>ข้อควรรู้</h2>
@@ -269,6 +274,9 @@ location.href = info.link.download_url;</code></pre>
       ให้เรียก /api/resolve ใหม่</li>
       <li><b>ไม่เปิดเผยโดเมนต้นทาง</b> — response อ้างหน้าเกม/หมวดแบบ path (เช่น <code>/gameboy-advance-rom-x/</code>)
       และลิงก์ไฟล์เป็น <code>/api/dl/…</code> ของเซิร์ฟเวอร์ API เอง ผู้เรียกจึงไม่ต้องใส่ header เองและไม่เห็นเว็บไฟล์ต้นทาง</li>
+      <li><b>โหมดรวม romsfun</b> — /api/games + /api/search ของ romsgames รวมผล romsfun ให้ (เกมทุกตัวมี field <code>source</code>):
+      แอปควรพกค่า source ของแต่ละเกมไว้แล้วส่งกลับที่ <code>/api/resolve?source=…&amp;url=…</code> ให้ตรง — เกม romsfun ตอบ <code>files[]</code>
+      และมีเวลารอ ticket ของเว็บต้นทาง ~3 วินาที ควรตั้ง timeout ฝั่งแอปไว้ 30-60 วินาที · ใส่ <code>&amp;merge=0</code> เพื่อได้เฉพาะ romsgames</li>
       <li><b>ความปลอดภัย</b> — /api/resolve รับเฉพาะ URL ของแหล่งที่ deployment เปิดใช้ และ /api/download รับเฉพาะ
       ลิงก์ไฟล์จากโฮสต์ของแหล่งที่เปิดใช้เท่านั้น (โดเมนต้นทางจึงไม่ปรากฏในเอกสารนี้)</li>
       <li><b>ลิขสิทธิ์</b> — ไฟล์ ROM ส่วนใหญ่เป็นลิขสิทธิ์ของเจ้าของเกม โปรดใช้เฉพาะที่กฎหมายในพื้นที่ของท่านอนุญาต
